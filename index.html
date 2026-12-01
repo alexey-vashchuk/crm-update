@@ -194,6 +194,17 @@
       .header-compact #app-header { height: auto; min-height: 38px; }
       #compact-header-label { display: none; }
     }
+
+    /* Persistent interface scale. Printing always uses physical paper units, not UI scale. */
+    @media screen {
+      body { zoom: var(--crm-ui-scale, 1); }
+      #app-shell { height: calc(100vh / var(--crm-ui-scale, 1)); height: calc(100dvh / var(--crm-ui-scale, 1)); }
+      #notice-panel { width: min(370px, calc(100vw / var(--crm-ui-scale, 1) - 24px)); }
+      #modal-box > [class*="max-h-"] { max-height: calc(90vh / var(--crm-ui-scale, 1)); }
+      .notice-scroll { overflow-y: auto; max-height: min(420px, calc(65vh / var(--crm-ui-scale, 1))); }
+      #notice-panel[hidden], #notice-count[hidden] { display: none !important; }
+    }
+    @media print { body { zoom: 1 !important; } }
   </style>
   <style id="dynamic-print-style"></style>
 </head>
@@ -339,6 +350,7 @@
             <span class="sb-hide-compact" id="sidebar-backup-state">Активний</span>
           </span>
         </div>
+        <button id="sync-all-status" type="button" onclick="FirebaseSync.showJournal()" title="Журнал синхронізації" class="w-full text-left px-2 py-1 rounded hover:bg-[#255953] sb-hide-compact">☁ Синхронізація</button>
         <button id="check-update-all" type="button" onclick="CloudUpdater.checkForUpdates(false)" title="Перевірити оновлення" class="w-full flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-[#255953] sb-center-compact text-[#b7d1cd]">
           <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v12m-5-5l5 5 5-5M4 16v4h16v-4"/></svg>
           <span class="sb-hide-compact" data-i18n="checkUpdates">Перевірити оновлення</span>
@@ -375,6 +387,10 @@
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path id="compact-header-icon" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7l5 5 5-5M7 17l5-5 5 5"/></svg>
             <span id="compact-header-label" class="hidden lg:inline">Компактно</span>
           </button>
+          <button type="button" id="notice-bell" onclick="RepairNotifications.toggle()" aria-expanded="false" aria-controls="notice-panel" title="Сповіщення" class="relative inline-flex items-center justify-center p-2 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span id="notice-count" hidden class="absolute -top-1 -right-1 rounded-full bg-red-600 text-white text-[10px] font-bold px-1 min-w-[15px] text-center"></span>
+          </button>
+          <select id="app-scale" title="Масштаб / Масштаб (Ctrl + / − / 0)" aria-label="Масштаб" onchange="AppScale.set(this.value)" class="text-xs rounded-lg border border-gray-200 bg-white px-1.5 py-1.5 text-gray-600 shrink-0"><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="120">120%</option><option value="130">130%</option><option value="140">140%</option><option value="150">150%</option></select>
           <!-- Storage / Backup Indicator (Visible only to Director) -->
           <button onclick="navigate('settings')" id="storage-status-pill" title="Стан резервного копіювання та БД" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-medium text-gray-700 transition-colors">
             <span id="storage-badge-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
@@ -398,6 +414,7 @@
             <span data-i18n="switchUser">Змінити користувача</span>
           </button>
         </div>
+        <section id="notice-panel" hidden aria-label="Сповіщення" class="absolute right-2 top-full mt-2 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden text-sm z-30"></section>
       </header>
 
       <!-- DYNAMIC WORKSPACE -->
@@ -411,7 +428,7 @@
   <div id="cloud-update-banner" class="hidden fixed top-16 right-4 z-40 max-w-sm bg-[#143430] text-white p-4 rounded-2xl shadow-xl border border-[#245952] text-xs space-y-2">
     <div class="flex items-start justify-between gap-2">
       <div class="font-bold text-sm text-[#4fd1b5]" id="cloud-update-title">Доступне оновлення програми!</div>
-      <button onclick="document.getElementById('cloud-update-banner').classList.add('hidden')" class="text-gray-300 hover:text-white">✕</button>
+      <button onclick="CloudUpdater.dismiss()" class="text-gray-300 hover:text-white">✕</button>
     </div>
     <p class="text-[#d2e6e3] leading-relaxed" id="cloud-update-notes">Вийшла нова версія CRM. Натисніть кнопку нижче, щоб оновити програму без втрати даних.</p>
     <div class="flex items-center justify-end gap-2 pt-1">
@@ -432,10 +449,12 @@
     // =========================================================================
     // 0. APPLICATION VERSION & CLOUD UPDATE METADATA
     // =========================================================================
-    const APP_VERSION = '2.2.16';
-    const APP_BUILD_DATE = '2026-11-28';
+    const APP_VERSION = '2.3.5';
+    const APP_BUILD_DATE = '2026-12-01';
     const STORAGE_KEY = 'sc_crm_db_v2';
 
+
+    const SQLITE_STORAGE_API = 1;
     // =========================================================================
     // 1. LOCALIZATION DICTIONARY (UA / RU)
     // =========================================================================
@@ -663,6 +682,7 @@
     }
 
     function openModal(innerHtml, maxWidthClass = 'max-w-2xl') {
+      crmModalGuard=null;
       const root = document.getElementById('modal-root');
       const box = document.getElementById('modal-box');
       if (!root || !box) return;
@@ -673,6 +693,7 @@
     }
 
     function closeModal() {
+      crmModalGuard=null;
       const root = document.getElementById('modal-root');
       const box = document.getElementById('modal-box');
       if (!root) return;
@@ -848,6 +869,35 @@
       return out;
     }
 
+
+    // Random identifiers are stable after printing and do not rely on a shared clock.
+    function crmUniqueId(prefix='id') {
+      let hex;
+      if(typeof crypto!=='undefined'&&crypto.getRandomValues){const b=new Uint8Array(12);crypto.getRandomValues(b);hex=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');}
+      else hex=Array.from({length:4},()=>Math.floor(Math.random()*0x100000000).toString(16).padStart(8,'0')).join('');
+      return prefix+'_'+hex;
+    }
+    // Display alias for legacy offline IDs; full immutable keys remain in storage and search.
+    function getOrderDisplayNumber(orderOrId) {
+      const id=String((typeof orderOrId==='object'&&orderOrId!==null?orderOrId.id:orderOrId)??'');
+      const m=id.match(/^O-\d{8}-([a-f0-9]{24,32})$/i);
+      return m?'O-'+BigInt('0x'+m[1]).toString(36).toUpperCase().slice(-12).padStart(12,'0'):id;
+    }
+    // Single intake workstation: use the next visible numeric ID, online or offline.
+    // Previously reserved blocks and the server counter are deliberately ignored.
+    function orderNumericMax(){return (db.orders||[]).reduce((m,o)=>{const n=Number(o.id);return Number.isSafeInteger(n)&&n>m?n:m;},0);}
+    function nextOrderNumber(){return String(orderNumericMax()+1);}
+
+    let crmModalGuard=null;
+    function rememberModalRecord(col,row){if(row)crmModalGuard={col,id:String(row.id),row:JSON.parse(JSON.stringify(row))};}
+    function checkModalRecord(col,id,fields){
+      const modal=typeof document==='undefined'?null:document.getElementById('modal-root');
+      if(!modal||modal.classList.contains('hidden')||!crmModalGuard||crmModalGuard.col!==col||crmModalGuard.id!==String(id))return true;
+      const current=(db[col]||[]).find(r=>String(r.id)===String(id));
+      if(current&&fields.every(k=>JSON.stringify(current[k]??null)===JSON.stringify(crmModalGuard.row[k]??null)))return true;
+      showToast('Запис змінено на іншому ПК. Скопіюйте незбережений текст та відкрийте картку повторно.','error');return false;
+    }
+    function refreshModalRecord(col,id,fields){const row=(db[col]||[]).find(r=>String(r.id)===String(id));if(row&&crmModalGuard?.col===col&&crmModalGuard.id===String(id))for(const k of fields)crmModalGuard.row[k]=row[k]==null?null:JSON.parse(JSON.stringify(row[k]));}
     // =========================================================================
     // 4. DATABASE SCHEMA, TEMPLATES, ROLE & PASSWORD HELPERS
     // =========================================================================
@@ -1133,6 +1183,8 @@
     // =========================================================================
     const StorageEngine = {
       isElectron: Boolean(window.electronAPI && window.electronAPI.isElectron),
+      sqlite: Boolean(window.electronAPI?.sqliteStorage),
+      needsMigration: false,
       backupDir: '', _lastSnapshotTs: 0, _timer: null, _dirty: false, _force: false, _saving: null, _idb: null,
       _rev: 0, _durableRev: 0, _state: 'saved', _lastError: '', _retryDelay: 2000,
       localOnly() { return !db?.firebaseConfig?.databaseURL; },
@@ -1166,16 +1218,16 @@
           req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
         });
       },
-      async cachePut(value, key = STORAGE_KEY) {
+      async cachePut(value, key = STORAGE_KEY, strict = false) {
         const cache = await this.openCache();
         return new Promise((resolve, reject) => {
-          const tx = cache.transaction('snapshots', 'readwrite');
+          const tx = strict ? cache.transaction('snapshots', 'readwrite', {durability:'strict'}) : cache.transaction('snapshots', 'readwrite');
           tx.objectStore('snapshots').put(value, key);
           tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
         });
       },
       async init() {
-        const candidates = []; let diskError = null;
+        const candidates = []; let diskError = null; let sqlPrimary=false;
         const add = (source,value) => { if (this.valid(value)) candidates.push({source,value,rev:this.revision(value)}); };
         if (this.isElectron && window.electronAPI.loadDB) {
           try {
@@ -1183,8 +1235,11 @@
             if (res?.backupDir) this.backupDir = res.backupDir;
             if (!res?.ok) throw new Error(res?.error || 'load-db failed');
             add('disk',res.data);
+            this.needsMigration = this.sqlite && !res.migrated;
+            sqlPrimary = this.sqlite && res.migrated;
           } catch(e) { diskError = e; console.error('DB load:',e); }
         }
+        if (this.sqlite && diskError) throw new Error('SQLite: '+diskError.message);
         // The local cache is a recovery copy, not an unconditional replacement for the disk file.
         try { add('indexed',await this.cacheGet()); } catch(e) { console.error('Cache load:',e); }
         for (const [source,key] of [['legacy',STORAGE_KEY],['emergency',STORAGE_KEY+'_emergency']]) {
@@ -1193,7 +1248,12 @@
         const priority = {disk:4,indexed:3,legacy:1,emergency:2};
         // Unversioned emergency copies from older releases can be newer OR stale; prefer a readable primary file.
         candidates.sort((a,b) => b.rev-a.rev || priority[b.source]-priority[a.source]);
-        const best = candidates[0];
+        let best = candidates[0];
+        // SQLite is authoritative. A newer recovery cache is never silently applied over a restored DB.
+        const primary = candidates.find(c=>c.source==='disk');
+        if (sqlPrimary && primary && best !== primary) {
+          if (!confirm('Знайдено новішу аварійну копію. Відновити її замість поточного SQLite? Якщо ви щойно відновили Backup, оберіть Скасувати.')) best=primary;
+        }
         // Keep an ambiguous pre-2.2.13 emergency snapshot separately before clearing it.
         const oldEmergency = candidates.find(c => c.source === 'emergency' && !c.rev);
         if (oldEmergency && best !== oldEmergency) {
@@ -1203,6 +1263,7 @@
         if (diskError && !best) throw new Error('Не вдалося прочитати локальну базу: '+diskError.message);
         db = { ...createEmptyDB(), ...(best?.value || {}) };
         this._rev = this._durableRev = best?.rev || 0;
+        if (this.needsMigration && best) { this._dirty=true; this._force=true; this.setState('pending'); }
         if (best && ((this.isElectron && best.source !== 'disk') || (!this.isElectron && best.source === 'emergency'))) {
           this._dirty = true; this._force = true;
           this.setState('pending');
@@ -1245,19 +1306,21 @@
           try { snapshot = typeof structuredClone === 'function' ? structuredClone(db) : JSON.parse(JSON.stringify(db)); }
           catch(e) { return this.failed(e,force); }
           snapshot._localSaveRevision = rev;
-          const snap = this.shouldCreateSnapshot(force);
+          const snap = this.shouldCreateSnapshot(force || (this.sqlite && this.needsMigration));
           const local = !snapshot.firebaseConfig?.databaseURL;
           let diskOK = false, cacheOK = false, error = null;
           if (this.isElectron && window.electronAPI.saveDB) {
             try {
-              const res = await window.electronAPI.saveDB(snapshot,snap);
+              const journal = this.sqlite && FirebaseSync.target() ? {target:FirebaseSync.journalKey(),value:FirebaseSync.journalData()} : null;
+              const res = await window.electronAPI.saveDB(snapshot,snap,journal);
+              if (res?.ok && this.sqlite) this.needsMigration=false;
               if (!res?.ok) throw new Error(res?.error || 'save-db failed');
               diskOK = true;
               if (res.backupDir) this.backupDir = res.backupDir;
               if (snap) this._lastSnapshotTs = Date.now();
             } catch(e) { error=e; console.error('Disk save:',e); }
           }
-          if (!diskOK || local) {
+          if (!diskOK || (local && !this.sqlite)) {
             try { await this.cachePut(snapshot); cacheOK=true; }
             catch(e) {
               if (!diskOK) {
@@ -1308,6 +1371,7 @@
       try { FirebaseSync.capture(scopes); }
       finally { result = StorageEngine.save(forceSnapshot); }
       FirebaseSync.schedulePush();
+      try { if(typeof RepairNotifications!=='undefined') RepairNotifications.capture(scopes); } catch(e) { console.warn('Notification index:',e); }
       return result;
     }
     const PrinterManager = {
@@ -1339,9 +1403,42 @@
       pendingVersion: '',
       _checking: false,
       _checkTimer: null,
-      scheduleCheck() {
+      _interval: 5 * 60 * 1000,
+      _scheduleGeneration: 0,
+      _pendingUrl: '',
+      _dismissedVersion: '',
+      _lastCheck: 0,
+      _started: false,
+      start() {
+        if (!this._started) {
+          this._started = true;
+          window.addEventListener('online', () => this.scheduleCheck(1000));
+          document.addEventListener('visibilitychange', () => { if(!document.hidden && Date.now()-this._lastCheck>=this._interval) this.scheduleCheck(1000); });
+          window.addEventListener('focus', () => { if(Date.now()-this._lastCheck>=this._interval) this.scheduleCheck(1000); });
+        }
+        this.scheduleCheck();
+      },
+      scheduleCheck(delay = 2500) {
         clearTimeout(this._checkTimer);
-        if (db.cloudUpdateUrl && db.cloudAutoCheck !== false) this._checkTimer = setTimeout(() => this.checkForUpdates(true), 2500);
+        const generation=++this._scheduleGeneration;
+        const url=this.normalizeUpdateUrl(db?.cloudUpdateUrl);
+        if(this._pendingUrl && this._pendingUrl!==url)this.clearPending();
+        if(!url || db.cloudAutoCheck===false)return;
+        const run=async()=>{
+          if(generation!==this._scheduleGeneration||db.cloudAutoCheck===false||!db.cloudUpdateUrl)return;
+          if(this._checking){this._checkTimer=setTimeout(run,3000);return;}
+          await this.checkForUpdates(true);
+          if(generation===this._scheduleGeneration&&db.cloudAutoCheck!==false&&db.cloudUpdateUrl)this._checkTimer=setTimeout(run,this._interval);
+        };
+        this._checkTimer=setTimeout(run,delay);
+      },
+      clearPending() {
+        this.pendingHtml=''; this.pendingVersion=''; this._pendingUrl='';this._dismissedVersion='';
+        document.getElementById('cloud-update-banner')?.classList.add('hidden');
+      },
+      dismiss() {
+        this._dismissedVersion=this.pendingVersion;
+        document.getElementById('cloud-update-banner')?.classList.add('hidden');
       },
 
       normalizeUpdateUrl(rawUrl) {
@@ -1379,9 +1476,12 @@
           return;
         }
         this._checking = true;
+        this._lastCheck = Date.now();
+        const controller=new AbortController();
+        const timeout=setTimeout(()=>controller.abort(),20000);
         try {
           const sep = url.includes('?') ? '&' : '?';
-          const resp = await fetch(`${url}${sep}_t=${Date.now()}`, { cache: 'no-store' });
+          const resp = await fetch(`${url}${sep}_t=${Date.now()}`, { cache: 'no-store', signal:controller.signal });
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const html = await resp.text();
           if (url !== this.normalizeUpdateUrl(db.cloudUpdateUrl)) return;
@@ -1389,24 +1489,30 @@
           if (!remoteVer || !html.includes('</html>')) {
             throw new Error('Файл за посиланням не є коректною збіркою CRM');
           }
+          if (StorageEngine.sqlite && !html.includes('const SQLITE_STORAGE_API = 1;')) {
+            if (!silent) showToast('Це оновлення не підтримує SQLite.','error'); return;
+          }
           if (this.compareVersions(remoteVer, APP_VERSION) > 0) {
+            if(this._pendingUrl!==url || this.pendingVersion!==remoteVer)this._dismissedVersion='';
             this.pendingHtml = html;
             this.pendingVersion = remoteVer;
+            this._pendingUrl = url;
             const banner = document.getElementById('cloud-update-banner');
             const title = document.getElementById('cloud-update-title');
             if (title) title.textContent = `Доступне оновлення CRM v${remoteVer}!`;
-            if (banner) banner.classList.remove('hidden');
+            if (banner && (!silent || this._dismissedVersion!==remoteVer)) banner.classList.remove('hidden');
             if (!silent) showToast(`Знайдено нову версію v${remoteVer}!`);
-          } else if (!silent) {
-            showToast(`У вас встановлена найновіша версія (v${APP_VERSION})`);
+          } else {
+            this.clearPending();
+            if (!silent) showToast(`У вас встановлена найновіша версія (v${APP_VERSION})`);
           }
         } catch (err) {
           if (!silent) showToast('Помилка перевірки оновлень: ' + err.message, 'error');
-        } finally { this._checking = false; }
+        } finally { clearTimeout(timeout); this._checking = false; }
       },
 
       async applyPendingUpdate() {
-        if (!this.pendingHtml) return;
+        if (!this.pendingHtml || this._pendingUrl!==this.normalizeUpdateUrl(db.cloudUpdateUrl)) return;
         if (StorageEngine.isElectron && window.electronAPI.applyHotUpdate) {
           if (FirebaseSync.target() && !(await FirebaseSync.persistJournal())) return;
           rememberLocalProfile();
@@ -1451,6 +1557,134 @@
       }
     };
 
+    // Immutable status events live in their order; no separate cloud collection or rule is required.
+    function setOrderStatusWithNotification(order, next) {
+      if (!order || !Object.prototype.hasOwnProperty.call(STATUS_META, next) || order.status === next) return false;
+      const previous = order.status || 'new';
+      order.status = next;
+      const actor = String(db.currentUserId || '');
+      const assigned = String(order.masterId || '');
+      if (!actor || !assigned) return true;
+      let recipient = assigned;
+      if (actor === assigned) {
+        if (!['ready','approval','no_repair'].includes(next)) return true;
+        recipient = getDefaultMasterId();
+      }
+      if (!recipient || recipient === actor || !getActiveEmployees().some(e => String(e.id) === recipient)) return true;
+      const id = crmUniqueId('notice');
+      order.statusEvents = {...(order.statusEvents || {}), [id]: {id, from:previous, to:next, actor, recipient, at:Date.now()}};
+      return true;
+    }
+
+    const RepairNotifications = {
+      ordersRef: null, scope: '', byOrder: new Map(), byRecipient: new Map(), profileKey: '', read: new Set(), visible: [],
+      audio: null, pendingSound: '', lastSound: 0,
+      tr(ua,ru) { return currentLang === 'ru' ? ru : ua; },
+      namespace() { return localProfileKey(); },
+      getUser() { return String(db?.currentUserId || ''); },
+      key() { return 'sc_crm_notice_read_v1_' + this.namespace() + '_' + encodeURIComponent(this.getUser()); },
+      syncProfile() {
+        const key = this.key();
+        if (key === this.profileKey) return;
+        this.profileKey = key; this.pendingSound = ''; this.read = new Set();
+        try { const a=JSON.parse(localStorage.getItem(key)||'[]'); if(Array.isArray(a)) this.read=new Set(a.filter(x=>typeof x==='string')); } catch(e) {}
+        this.close();
+      },
+      muted() { try { return localStorage.getItem('sc_crm_notice_muted') === '1'; } catch(e) { return false; } },
+      toggleSound() { try { localStorage.setItem('sc_crm_notice_muted', this.muted()?'0':'1'); } catch(e) {} this.pendingSound=''; this.render(); },
+      persistRead() {
+        try { localStorage.setItem(this.profileKey,JSON.stringify([...this.read])); }
+        catch(e) { showToast(this.tr('Не вдалося зберегти прочитані сповіщення','Не удалось сохранить прочитанные уведомления'),'error'); }
+      },
+      events(order) {
+        if (!order || order.deleted || !order.statusEvents || typeof order.statusEvents !== 'object') return [];
+        return Object.entries(order.statusEvents).filter(([id,e])=>e && typeof e==='object' && e.id===id && typeof e.recipient==='string' && typeof e.actor==='string' && Object.prototype.hasOwnProperty.call(STATUS_META,e.to) && Number.isFinite(e.at)).map(([id,e])=>({...e,orderId:String(order.id),device:String(order.device||'')}));
+      },
+      put(orderId, order, alertNew=false) {
+        const old=this.byOrder.get(String(orderId))||[];
+        const oldIds=new Set(old.map(e=>e.id));
+        for(const e of old){const bucket=this.byRecipient.get(e.recipient);bucket?.delete(e.id);if(bucket?.size===0)this.byRecipient.delete(e.recipient);}
+        const events=this.events(order);
+        if(events.length)this.byOrder.set(String(orderId),events);else this.byOrder.delete(String(orderId));
+        const fresh=[];
+        for(const e of events){let bucket=this.byRecipient.get(e.recipient);if(!bucket)this.byRecipient.set(e.recipient,bucket=new Map());bucket.set(e.id,e);if(alertNew&&!oldIds.has(e.id)&&e.recipient===this.getUser()&&!this.read.has(e.id))fresh.push(e);}
+        if(fresh.length)this.announce(fresh);
+      },
+      rebuild(alertNew=false) {
+        const ns=this.namespace(), previousScope=this.scope, previous=new Set((this.byRecipient.get(this.getUser())||new Map()).keys());
+        this.scope=ns; this.ordersRef=db?.orders; this.syncProfile(); this.byOrder.clear(); this.byRecipient.clear();
+        for(const o of db?.orders||[]) if(o?.statusEvents)this.put(o.id,o);
+        if(alertNew && ns===previousScope){const fresh=this.list().filter(e=>!previous.has(e.id)&&!this.read.has(e.id));if(fresh.length)this.announce(fresh);}
+        this.render();
+      },
+      refresh() { if(this.scope!==this.namespace()||this.ordersRef!==db?.orders)this.rebuild(); else {this.syncProfile();this.render();} },
+      onRecord(id,order) {
+        if(this.scope!==this.namespace()||this.ordersRef!==db?.orders){this.rebuild();return;}
+        this.syncProfile();this.put(id,order,true);this.render();
+      },
+      capture(scopes) {
+        if(scopes==='*'||this.scope!==this.namespace()||this.ordersRef!==db?.orders){this.rebuild();return;}
+        const orders=scopes.filter(([c])=>c==='orders');if(!orders.length)return;
+        if(orders.some(([,id])=>id==null)){this.rebuild();return;}
+        this.syncProfile();for(const [,id] of orders){this.put(id,(db.orders||[]).find(o=>String(o.id)===String(id)),true);}this.render();
+      },
+      list() { return [...(this.byRecipient.get(this.getUser())||new Map()).values()].sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)); },
+      statusText(status) { return STATUS_META[status]?t(STATUS_META[status].labelKey):String(status||'—'); },
+      announce(events) {
+        const last=events[0];
+        showToast(events.length===1?`${this.tr('Ремонт','Ремонт')} #${getOrderDisplayNumber(last.orderId)}: ${this.statusText(last.to)}`:`${this.tr('Нові сповіщення','Новые уведомления')}: ${events.length}`);
+        this.play();
+      },
+      unlock() {
+        if(this.muted())return;
+        try { const C=window.AudioContext||window.webkitAudioContext;if(!C)return; if(!this.audio)this.audio=new C();if(this.audio.state==='suspended')this.audio.resume().then(()=>{if(this.pendingSound===this.profileKey){this.pendingSound='';this.play();}}).catch(()=>{}); }
+        catch(e) {}
+      },
+      play() {
+        if(this.muted()||Date.now()-this.lastSound<1500)return;
+        try {
+          const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+          if(!this.audio)this.audio=new C();
+          if(this.audio.state!=='running'){this.pendingSound=this.profileKey;return;}
+          this.lastSound=Date.now(); const a=this.audio, now=a.currentTime;
+          for(const [freq,offset] of [[660,0],[880,0.13]]){const o=a.createOscillator(),g=a.createGain();o.frequency.value=freq;g.gain.setValueAtTime(0.001,now+offset);g.gain.exponentialRampToValueAtTime(0.075,now+offset+0.02);g.gain.exponentialRampToValueAtTime(0.001,now+offset+0.16);o.connect(g);g.connect(a.destination);o.start(now+offset);o.stop(now+offset+0.17);}
+        } catch(e) {}
+      },
+      close() { const p=document.getElementById('notice-panel');if(p)p.hidden=true;document.getElementById('notice-bell')?.setAttribute('aria-expanded','false'); },
+      toggle() { this.refresh();const p=document.getElementById('notice-panel');if(!p)return;p.hidden=!p.hidden;document.getElementById('notice-bell')?.setAttribute('aria-expanded',String(!p.hidden));this.render(); },
+      markAll() { this.syncProfile();for(const e of this.list())this.read.add(e.id);this.persistRead();this.render(); },
+      openAt(i) {
+        this.syncProfile();const e=this.visible[i];if(!e||e.recipient!==this.getUser())return;
+        if(!(db.orders||[]).some(o=>String(o.id)===e.orderId&&!o.deleted))return;
+        this.read.add(e.id);this.persistRead();this.close();this.render();openOrderModal(e.orderId);
+      },
+      render() {
+        const bell=document.getElementById('notice-bell'), badge=document.getElementById('notice-count'), p=document.getElementById('notice-panel');if(!bell||!badge||!p)return;
+        const list=this.list(), unread=list.filter(e=>!this.read.has(e.id)).length;
+        badge.hidden=!unread;badge.textContent=unread>99?'99+':String(unread);bell.title=this.tr('Сповіщення','Уведомления')+(unread?` (${unread})`:'');bell.setAttribute('aria-label',bell.title);
+        if(p.hidden)return;
+        this.visible=list.slice(0,100);
+        p.innerHTML=`<div class="flex items-center justify-between gap-2 border-b border-gray-100 p-3"><strong>${this.tr('Сповіщення','Уведомления')}</strong><button type="button" class="text-teal-700 text-xs font-semibold" onclick="RepairNotifications.markAll()">${this.tr('Прочитати всі','Прочитать все')}</button><button type="button" onclick="RepairNotifications.close()" class="text-gray-500" aria-label="${this.tr('Закрити','Закрыть')}">✕</button></div><div class="p-2 border-b border-gray-100 flex items-center justify-between text-xs"><span>${this.tr('Непрочитані','Непрочитанные')}: ${unread}</span><button type="button" onclick="RepairNotifications.toggleSound()" class="text-teal-700 font-semibold">${this.muted()?this.tr('Звук: вимк.','Звук: выкл.'):this.tr('Звук: увімк.','Звук: вкл.')}</button></div><div class="notice-scroll">${this.visible.length?this.visible.map((e,i)=>{const actor=(db.employees||[]).find(x=>String(x.id)===e.actor)?.name||this.tr('Співробітник','Сотрудник');return `<button type="button" onclick="RepairNotifications.openAt(${i})" class="w-full text-left p-3 border-b border-gray-100 hover:bg-gray-50 ${this.read.has(e.id)?'':'bg-teal-50'}"><span class="block font-semibold">#${escapeHtml(getOrderDisplayNumber(e.orderId))} · ${escapeHtml(e.device)}</span><span class="block text-xs mt-1">${escapeHtml(this.statusText(e.from))} → <strong>${escapeHtml(this.statusText(e.to))}</strong></span><span class="block text-[11px] text-gray-500 mt-1">${escapeHtml(actor)} · ${escapeHtml(new Date(e.at).toLocaleString(currentLang==='ru'?'ru-RU':'uk-UA'))}</span></button>`;}).join(''):`<p class="p-5 text-gray-500 text-center text-xs">${this.tr('Сповіщень поки немає','Уведомлений пока нет')}</p>`}</div>${list.length>100?`<div class="p-2 text-gray-500 text-xs">${this.tr('Останні 100 сповіщень','Последние 100 уведомлений')}</div>`:''}`;
+      },
+      init() { this.rebuild();document.addEventListener('pointerdown',e=>{this.unlock();if(!e.target.closest?.('#notice-panel,#notice-bell'))this.close();});document.addEventListener('keydown',e=>{if(e.key==='Escape')this.close();this.unlock();}); }
+    };
+
+    // Interface scaling, independent of browser/Electron zoom and of printed receipts.
+    const AppScale = {
+      value:100, key:'sc_crm_ui_scale_v1', min:70,max:150,
+      set(n,persist=true) {
+        n=Number(n);if(!Number.isFinite(n)||n<=0)n=100;
+        this.value=Math.min(this.max,Math.max(this.min,Math.round(n/10)*10));
+        document.documentElement.style.setProperty('--crm-ui-scale',String(this.value/100));
+        const el=document.getElementById('app-scale');if(el)el.value=String(this.value);
+        if(persist)try{localStorage.setItem(this.key,String(this.value));}catch(e){}
+      },
+      init() {
+        try{this.set(Number(localStorage.getItem(this.key)||100),false);}catch(e){this.set(100,false);}
+        document.addEventListener('keydown',e=>{if(!(e.ctrlKey||e.metaKey)||e.altKey)return;const k=e.key;if(!['+','=','-','0'].includes(k))return;e.preventDefault();e.stopPropagation();this.set(k==='0'?100:this.value+(k==='-'?-10:10));},true);
+        document.addEventListener('wheel',e=>{if(!e.ctrlKey||!e.deltaY)return;e.preventDefault();this.set(this.value+(e.deltaY<0?10:-10));},{passive:false});
+      }
+    };
     // =========================================================================
     // 6. FIRST-RUN SETUP & SHELL UI RENDERING
     // =========================================================================
@@ -1667,6 +1901,7 @@
       }
 
       renderSidebar();
+      try { if(typeof RepairNotifications!=='undefined') RepairNotifications.refresh(); } catch(e) { console.warn('Notification index:',e); }
     }
 
     function renderSidebar() {
@@ -1903,7 +2138,7 @@
 
       if (q) {
         tabList = tabList.filter(o => searchTextMatches(q, [
-          o.id, o.createdAt, o.clientName, o.clientPhone, String(o.clientPhone || '').replace(/\D/g, ''),
+          o.id, getOrderDisplayNumber(o), o.createdAt, o.clientName, o.clientPhone, String(o.clientPhone || '').replace(/\D/g, ''),
           o.device, o.serial, o.problem, o.completeness, o.description, o.masterName,
           ...(Array.isArray(o.works) ? o.works.map(w => w && (w.title || w.name)) : [])
         ], o));
@@ -2062,7 +2297,7 @@
       return `
         <tr onclick="openOrderModal('${escapeHtml(order.id)}')" class="${rowBg} cursor-pointer transition-colors">
           <td class="py-3 px-3.5 align-top whitespace-nowrap">
-            <div class="font-bold text-gray-900">#${escapeHtml(order.id)}</div>
+            <div class="font-bold text-gray-900">#${escapeHtml(getOrderDisplayNumber(order.id))}</div>
             <div class="text-[11px] text-gray-400">${escapeHtml(String(order.createdAt || '').slice(0, 16))}</div>
             <div class="flex flex-wrap gap-1 mt-1">
               ${tabBadge}
@@ -2314,7 +2549,7 @@
       const existingClient = findIntakeClient(clientPhone,clientName,document.getElementById('co-client-id')?.value);
       if (!existingClient && (db.clients || []).some(c=>clientHasPhone(c,clientPhone))) { showToast('Знайдено кілька клієнтів із цим номером. Виберіть клієнта за ПІБ.','error'); return; }
       // Never silently merge unrelated clients just because their names match.
-      const clientId = existingClient?.id || 'cli_' + Date.now();
+      const clientId = existingClient?.id || crmUniqueId('cli');
       const device = document.getElementById('co-device').value.trim();
       const serial = document.getElementById('co-serial').value.trim();
       const problem = document.getElementById('co-problem').value.trim();
@@ -2326,12 +2561,12 @@
       const branchId = document.getElementById('co-branch')?.value || (db.branches[0]?.id || '');
 
       const masterObj = getActiveEmployees().find(emp => String(emp.id) === String(masterId));
-      const maxNum = (db.orders || []).reduce((m, o) => {
-        const n = Number(o.id);
-        return !isNaN(n) && n > m ? n : m;
-      }, 100);
-      const newOrderId = String(maxNum + 1);
-
+      const form=e.currentTarget;
+      if(form?.dataset?.allocating==='1')return;
+      const finish=newOrderId=>{
+      if(form&&!form.isConnected)return;
+      const liveClient=existingClient?(db.clients||[]).find(c=>String(c.id)===String(clientId)):null;
+      if(existingClient&&!liveClient){showToast('Клієнта змінено або видалено. Відкрийте прийом повторно.','error');return;}
       const newOrder = {
         id: newOrderId,
         branchId,
@@ -2365,17 +2600,23 @@
         db.clients.unshift({id:clientId,name:clientName,phone:clientPhone,additionalPhones:additional,notes:'',createdAt:getTodayPrefix()});
         scopes.push(['clients',clientId]);
       } else if (additional.length) {
-        const newPhones = uniqueClientPhones([...getClientPhones(existingClient),...additional]);
-        const extra = newPhones.filter(p=>clientPhoneKey(p)!==clientPhoneKey(existingClient.phone));
-        existingClient.additionalPhones = extra;
+        const newPhones = uniqueClientPhones([...getClientPhones(liveClient),...additional]);
+        const extra = newPhones.filter(p=>clientPhoneKey(p)!==clientPhoneKey(liveClient.phone));
+        liveClient.additionalPhones = extra;
         scopes.push(['clients',clientId]);
       }
       saveDB(false, scopes);
       closeModal();
       ordersTab = 'active';
       renderWorkspace();
-      showToast(`Замовлення #${newOrderId} створено!`);
+      showToast(`Замовлення #${getOrderDisplayNumber(newOrderId)} створено!`);
       openOrderModal(newOrderId);
+      };
+      const reservation=nextOrderNumber();
+      if(typeof reservation==='string')return finish(reservation);
+      if(form?.dataset)form.dataset.allocating='1';
+      const btn=form?.querySelector?.('button[type="submit"]');if(btn)btn.disabled=true;
+      return reservation.then(finish).catch(e=>showToast('Помилка створення: '+e.message,'error')).finally(()=>{if(form?.dataset)delete form.dataset.allocating;if(btn)btn.disabled=false;});
     }
 
 
@@ -2436,7 +2677,7 @@
           <div class="flex items-start justify-between gap-3 border-b border-gray-100 pb-3">
             <div>
               <div class="flex flex-wrap items-center gap-2">
-                <h3 class="text-base font-bold text-gray-900">Ремонт #${escapeHtml(order.id)}</h3>
+                <h3 class="text-base font-bold text-gray-900">Ремонт #${escapeHtml(getOrderDisplayNumber(order.id))}</h3>
                 <span class="text-[11px] text-gray-400">від ${escapeHtml(order.createdAt || '')}</span>
                 ${order.urgent && !isIssued ? `<span class="px-2 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-bold">ТЕРМІНОВО</span>` : ''}
                 ${order.warrantyReturnFrom ? `<span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">Повернення по гарантії з #${escapeHtml(order.warrantyReturnFrom)}</span>` : ''}
@@ -2603,10 +2844,12 @@
           ` : ''}
         </div>
       `, 'max-w-3xl');
+      rememberModalRecord('orders',order);
       const desc = document.getElementById('order-description'); if (desc) resizeOrderDescription(desc);
     }
 
     function updateOrderEstimatedPrice(orderId, val) {
+      if(!checkModalRecord('orders',orderId,["estimatedPrice"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       order.estimatedPrice = Math.max(0, Number(val) || 0);
@@ -2621,7 +2864,7 @@
       const est = Number(order.estimatedPrice) || 0;
       if (est <= 0) return;
       if (!Array.isArray(order.works)) order.works = toArrayFromFirebase(order.works);
-      order.works.push({ title: 'Виконані роботи', price: est, type: 'work' });
+      order.works.push({ lineId: crmUniqueId('line'), title: 'Виконані роботи', price: est, type: 'work' });
       saveDB(false, [['orders', orderId]]);
       renderWorkspace();
       openOrderModal(orderId);
@@ -2637,7 +2880,7 @@
         const est = Number(o.estimatedPrice) || 0;
         if (tot === 0 && est > 0) {
           if (!Array.isArray(o.works)) o.works = toArrayFromFirebase(o.works);
-          o.works.push({ title: 'Виконані роботи', price: est, type: 'work' });
+          o.works.push({ lineId: crmUniqueId('line'), title: 'Виконані роботи', price: est, type: 'work' });
           updated++;
         }
       });
@@ -2647,9 +2890,10 @@
     }
 
     function updateOrderStatus(orderId, newStatus) {
+      if(!checkModalRecord('orders',orderId,["status", "issuedDate", "warrantyDays", "warrantyUntil", "urgent"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
-      order.status = newStatus;
+      if (!setOrderStatusWithNotification(order,newStatus)) return;
       if (newStatus === 'issued') {
         order.urgent = false;
         const normIssued = getOrderIssuedDate(order) || getTodayPrefix();
@@ -2664,21 +2908,24 @@
     }
 
     function updateOrderMaster(orderId, masterId) {
+      if(!checkModalRecord('orders',orderId,["masterId", "masterName"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       const emp = (db.employees || []).find(e => String(e.id) === String(masterId));
       order.masterId = emp ? emp.id : '';
       order.masterName = emp ? emp.name : '';
       saveDB(false, [['orders', orderId]]);
+      refreshModalRecord('orders',orderId,["masterId", "masterName"]);
       renderWorkspace();
     }
 
     function toggleOrderApproved(orderId, checked) {
+      if(!checkModalRecord('orders',orderId,["approved", "status"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       order.approved = Boolean(checked);
       if (order.approved && order.status !== 'issued' && order.status !== 'ready') {
-        order.status = 'in_work';
+        setOrderStatusWithNotification(order,'in_work');
       }
       saveDB(false, [['orders', orderId]]);
       renderWorkspace();
@@ -2686,20 +2933,25 @@
     }
 
     function updateOrderCompleteness(orderId, val) {
+      if(!checkModalRecord('orders',orderId,["completeness"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order || order.completeness === val) return;
       order.completeness = String(val || '');
       saveDB(false, [['orders', orderId]]);
+      refreshModalRecord('orders',orderId,["completeness"]);
     }
 
     function updateOrderDescription(orderId, val) {
+      if(!checkModalRecord('orders',orderId,["description"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       order.description = val;
       saveDB(false, [['orders', orderId]]);
+      refreshModalRecord('orders',orderId,["description"]);
     }
 
     function updateOrderWarrantyDays(orderId, daysVal) {
+      if(!checkModalRecord('orders',orderId,["warrantyDays", "issuedDate", "warrantyUntil"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       const d = Math.max(0, Number(daysVal) || 0);
@@ -2715,6 +2967,7 @@
     }
 
     function updateOrderIssuedDate(orderId, isoDate) {
+      if(!checkModalRecord('orders',orderId,["issuedDate", "warrantyDays", "warrantyUntil"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       const norm = normalizeDateToIso(isoDate);
       if (!order || !norm) return;
@@ -2727,11 +2980,12 @@
     }
 
     function markOrderPaidAndIssued(orderId) {
+      if(!checkModalRecord('orders',orderId,["paid", "status", "issuedDate", "warrantyDays", "warrantyUntil", "urgent"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       const existingIssueDate = order.status === 'issued' ? getOrderIssuedDate(order) : '';
       order.paid = true;
-      order.status = 'issued';
+      setOrderStatusWithNotification(order,'issued');
       order.urgent = false;
       order.issuedDate = existingIssueDate || getTodayPrefix();
       const wDays = Math.max(0, Number(order.warrantyDays ?? db.defaultWarrantyDays ?? 30));
@@ -2741,7 +2995,7 @@
       closeModal();
       ordersTab = isOrderOnWarranty(order) ? 'warranty' : 'archive';
       renderWorkspace();
-      showToast(`Замовлення #${order.id} оплачено, видано та переміщено у «${ordersTab === 'warranty' ? 'На гарантії' : 'Архів'}»!`);
+      showToast(`Замовлення #${getOrderDisplayNumber(order.id)} оплачено, видано та переміщено у «${ordersTab === 'warranty' ? 'На гарантії' : 'Архів'}»!`);
     }
 
     function addOrderWork(e, orderId) {
@@ -2752,13 +3006,14 @@
       const price = Number(document.getElementById('ow-price').value) || 0;
       if (!title) return;
       if (!Array.isArray(order.works)) order.works = toArrayFromFirebase(order.works);
-      order.works.push({ title, price, type: 'work' });
+      order.works.push({ lineId: crmUniqueId('line'), title, price, type: 'work' });
       saveDB(false, [['orders', orderId]]);
       renderWorkspace();
       openOrderModal(orderId);
     }
 
     function removeOrderWork(orderId, idx) {
+      if(!checkModalRecord('orders',orderId,["works"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       if (!Array.isArray(order.works)) order.works = toArrayFromFirebase(order.works);
@@ -2785,7 +3040,7 @@
       openModal(`
         <form onsubmit="addDirectPart(event, '${escapeHtml(order.id)}')" class="p-6 space-y-4 text-xs">
           <div class="flex items-center justify-between border-b border-gray-100 pb-3">
-            <h3 class="text-base font-bold">${tr('Запчастина без складу', 'Запчасть без склада')} · #${escapeHtml(order.id)}</h3>
+            <h3 class="text-base font-bold">${tr('Запчастина без складу', 'Запчасть без склада')} · #${escapeHtml(getOrderDisplayNumber(order.id))}</h3>
             <button type="button" onclick="openOrderModal('${escapeHtml(order.id)}')" class="text-gray-400 font-bold">✕</button>
           </div>
           <p class="text-gray-500">${tr('Запчастина додається лише до цього ремонту. Залишки складу не змінюються.', 'Запчасть добавляется только в этот ремонт. Остатки склада не меняются.')}</p>
@@ -2821,7 +3076,7 @@
         showToast(currentLang === 'ru' ? 'Проверьте название, количество и цены' : 'Перевірте назву, кількість та ціни', 'error'); return;
       }
       if (!Array.isArray(order.works)) order.works = toArrayFromFirebase(order.works);
-      order.works.push({ title, price, qty, type: 'part', ...(costRaw !== '' ? { unitCost: cost } : {}) });
+      order.works.push({ lineId: crmUniqueId('line'), title, price, qty, type: 'part', ...(costRaw !== '' ? { unitCost: cost } : {}) });
       saveDB(false, [['orders', orderId]]);
       renderWorkspace();
       openOrderModal(orderId);
@@ -2832,7 +3087,7 @@
       openModal(`
         <div class="p-6 space-y-4 text-xs">
           <div class="flex items-center justify-between border-b border-gray-100 pb-3">
-            <h3 class="text-base font-bold">Списати запчастину зі складу у ремонт #${escapeHtml(orderId)}</h3>
+            <h3 class="text-base font-bold">Списати запчастину зі складу у ремонт #${escapeHtml(getOrderDisplayNumber(orderId))}</h3>
             <button onclick="openOrderModal('${escapeHtml(orderId)}')" class="text-gray-400 font-bold">✕</button>
           </div>
           ${parts.length === 0 ? `<p class="text-gray-500 py-4 text-center">На складі немає запчастин в наявності.</p>` : `
@@ -2884,6 +3139,7 @@
       part.qty = Number(part.qty) - qty;
       if (!Array.isArray(order.works)) order.works = toArrayFromFirebase(order.works);
       order.works.push({
+        lineId: crmUniqueId('line'),
         title: part.name,
         price,
         type: 'part',
@@ -2897,14 +3153,12 @@
       showToast(`Запчастину «${part.name}» списано в ремонт`);
     }
 
+    let warrantyAllocating=false;
     function createWarrantyReturn(origOrderId) {
+      if(warrantyAllocating)return;
       const orig = (db.orders || []).find(o => String(o.id) === String(origOrderId));
       if (!orig) return;
-      const maxNum = (db.orders || []).reduce((m, o) => {
-        const n = Number(o.id);
-        return !isNaN(n) && n > m ? n : m;
-      }, 100);
-      const newId = String(maxNum + 1);
+      const finish=newId=>{
       const copy = {
         id: newId,
         branchId: orig.branchId || '',
@@ -2914,9 +3168,9 @@
         ...(orig.clientId != null ? {clientId: orig.clientId} : {}),
         device: orig.device,
         serial: orig.serial || '',
-        problem: `[Гарантійне звернення за замовленням #${orig.id}] ${orig.problem || ''}`,
+        problem: `[Гарантійне звернення за замовленням #${getOrderDisplayNumber(orig.id)}] ${orig.problem || ''}`,
         completeness: orig.completeness || '',
-        description: `Повторне звернення по гарантії (вихідне замовлення #${orig.id}).`,
+        description: `Повторне звернення по гарантії (вихідне замовлення #${getOrderDisplayNumber(orig.id)}).`,
         estimatedPrice: 0,
         urgent: true,
         approved: true,
@@ -2936,7 +3190,10 @@
       ordersTab = 'active';
       renderWorkspace();
       openOrderModal(newId);
-      showToast(`Створено гарантійний ремонт #${newId}`);
+      showToast(`Створено гарантійний ремонт #${getOrderDisplayNumber(newId)}`);
+      };
+      const reservation=nextOrderNumber();if(typeof reservation==='string')return finish(reservation);
+      warrantyAllocating=true;return reservation.then(finish).finally(()=>{warrantyAllocating=false;});
     }
 
     function softDeleteOrder(orderId) {
@@ -2947,7 +3204,7 @@
       saveDB(false, [['orders', orderId]]);
       closeModal();
       renderWorkspace();
-      showToast(`Замовлення #${order.id} переміщено у вкладку «Видалено»`);
+      showToast(`Замовлення #${getOrderDisplayNumber(order.id)} переміщено у вкладку «Видалено»`);
     }
 
     function restoreDeletedOrder(orderId) {
@@ -2958,7 +3215,7 @@
       saveDB(false, [['orders', orderId]]);
       closeModal();
       renderWorkspace();
-      showToast(`Замовлення #${order.id} відновлено`);
+      showToast(`Замовлення #${getOrderDisplayNumber(order.id)} відновлено`);
     }
 
     function permanentDeleteOrder(orderId) {
@@ -2967,7 +3224,7 @@
       saveDB(false, [['orders', orderId]]);
       closeModal();
       renderWorkspace();
-      showToast(`Замовлення #${orderId} видалено остаточно`);
+      showToast(`Замовлення #${getOrderDisplayNumber(orderId)} видалено остаточно`);
     }
 
 
@@ -2983,7 +3240,7 @@
       orderWorkEdit = {id:String(orderId), idx, fingerprint:JSON.stringify(w)};
       openModal(`
         <form onsubmit="submitEditOrderWork(event)" class="p-6 space-y-4 text-xs">
-          <h3 class="text-base font-bold">${tr('Редагування позиції','Редактирование позиции')} · #${escapeHtml(orderId)}</h3>
+          <h3 class="text-base font-bold">${tr('Редагування позиції','Редактирование позиции')} · #${escapeHtml(getOrderDisplayNumber(orderId))}</h3>
           ${linked ? `<p class="text-gray-500">${stock ? tr('Залишок на складі: ','Остаток на складе: ') + escapeHtml(stock.qty) : tr('Позиції немає на складі. Кількість заблокована.','Позиции нет на складе. Количество заблокировано.')}</p>` : ''}
           ${order.paid ? `<p class="text-amber-800 bg-amber-50 p-2 rounded">${tr('Ремонт оплачено. Зміна суми змінить фінансовий звіт; позначка оплати залишиться.','Ремонт оплачен. Изменение суммы изменит финансовый отчёт; отметка оплаты сохранится.')}</p>` : ''}
           <label class="block font-semibold">${tr('Назва','Название')}<input id="ew-title" required value="${escapeHtml(w.title || w.name || '')}" class="mt-1 w-full border rounded-lg px-3 py-2" /></label>
@@ -3040,7 +3297,7 @@
       if (!order) return;
       openModal(`
         <div class="p-6 space-y-4 text-xs">
-          <div class="flex justify-between items-center"><h3 class="text-base font-bold">Редагувати пристрій #${escapeHtml(orderId)}</h3><button type="button" onclick="openOrderModal('${escapeHtml(orderId)}')">✕</button></div>
+          <div class="flex justify-between items-center"><h3 class="text-base font-bold">Редагувати пристрій #${escapeHtml(getOrderDisplayNumber(orderId))}</h3><button type="button" onclick="openOrderModal('${escapeHtml(orderId)}')">✕</button></div>
           <form onsubmit="submitEditOrderDevice(event,'${escapeHtml(orderId)}')" class="space-y-3">
             <div class="relative"><label for="ed-device" class="block font-semibold mb-1">Пристрій (тип, бренд, модель) *</label>
               <input id="ed-device" required autocomplete="off" oninput="showDeviceBrandSuggestions(this)" onkeydown="deviceBrandKey(event,this)" onblur="hideDeviceBrandSuggestions(this)" value="${escapeHtml(order.device || '')}" class="w-full rounded-xl border border-gray-200 px-3 py-2" />
@@ -3049,9 +3306,11 @@
             <div class="flex justify-end gap-2"><button type="button" onclick="openOrderModal('${escapeHtml(orderId)}')" class="px-4 py-2 rounded-xl border">Скасувати</button><button type="submit" class="px-4 py-2 rounded-xl bg-[#1c6457] text-white font-semibold">Зберегти</button></div>
           </form>
         </div>`, 'max-w-md');
+      rememberModalRecord('orders',order);
     }
     function submitEditOrderDevice(event,orderId) {
       event.preventDefault();
+      if(!checkModalRecord('orders',orderId,["device", "serial"]))return;
       const order = (db.orders || []).find(o => String(o.id) === String(orderId));
       if (!order) return;
       const device = document.getElementById('ed-device').value.trim();
@@ -3073,7 +3332,7 @@
         warrantyUntil = addDaysToIsoDate(baseDate, wDays);
       }
       return String(text || '')
-        .replace(/\{order_id\}/g, order.id || '')
+        .replace(/\{order_id\}/g, getOrderDisplayNumber(order))
         .replace(/\{company_name\}/g, db.companyName || '')
         .replace(/\{branch\}/g, branch.name || '')
         .replace(/\{client_name\}/g, order.clientName || '')
@@ -3249,7 +3508,7 @@
         ${receiptOverlayImages(tpl)}
         <div style="display:${wide?'flex':'block'};align-items:flex-start;gap:3mm;margin-bottom:2mm;">
           ${logo?`<div style="flex:0 0 auto;max-width:${wide?'28%':'100%'};text-align:center">${logo}</div>`:''}
-          <div style="flex:1;text-align:center;min-width:0">${header?`<div style="font-weight:bold;white-space:pre-line">${escapeHtml(header)}</div>`:''}<div style="font-size:1.15em;font-weight:bold;margin:2mm 0 1mm">${escapeHtml(title)}</div>${String(tpl.docTitle || '').includes('{order_id}') ? '' : `<div style="font-size:1.2em;font-weight:bold">№ ${escapeHtml(order.id)}</div>`}<div>від ${receiptDisplayDate(date || (order.status==='issued'?'':getTodayPrefix()))}</div></div>
+          <div style="flex:1;text-align:center;min-width:0">${header?`<div style="font-weight:bold;white-space:pre-line">${escapeHtml(header)}</div>`:''}<div style="font-size:1.15em;font-weight:bold;margin:2mm 0 1mm">${escapeHtml(title)}</div>${String(tpl.docTitle || '').includes('{order_id}') ? '' : `<div style="font-size:1.2em;font-weight:bold">№ ${escapeHtml(getOrderDisplayNumber(order))}</div>`}<div>від ${receiptDisplayDate(date || (order.status==='issued'?'':getTodayPrefix()))}</div></div>
           <div style="flex:0 0 29%;text-align:${wide?'right':'center'};white-space:pre-line;font-size:.9em">${[tpl.showCompanyAddress&&(branch.address||db.companyAddress),tpl.showBranch&&(branch.name||order.branch),tpl.showCompanyPhone&&(branch.phone||db.companyPhone),tpl.contactText].filter(Boolean).map(escapeHtml).join('<br>')}</div>
         </div>
         <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:2mm">${field('П.І.Б.',order.clientName)}${field('Мобільний телефон',order.clientPhone)}${field('Найменування',order.device)}${tpl.showSerial?field('Зав. номер',order.serial):''}${tpl.showCompleteness!==false?field('Комплектація',order.completeness):''}${intake?field('Несправність',order.problem):field('Виконана робота',services.map(w=>w.title||w.name).filter(Boolean).join('; ') || order.description)}${!intake?field('Дата прийняття',receiptDisplayDate(order.createdAt)):''}${tpl.showMaster?field('Майстер',order.masterName || order.master):''}${intake&&Number(order.estimatedPrice)>0?field('Орієнтовна сума',formatMoney(order.estimatedPrice)):''}</table>
@@ -3425,7 +3684,7 @@
                 ${history.map(o => `
                   <div onclick="openOrderModal('${escapeHtml(o.id)}')" class="p-2.5 rounded-xl border border-gray-200 hover:bg-gray-50 cursor-pointer flex items-center justify-between">
                     <div>
-                      <span class="font-bold">#${escapeHtml(o.id)}</span> • <span class="font-semibold">${escapeHtml(o.device)}</span>
+                      <span class="font-bold">#${escapeHtml(getOrderDisplayNumber(o.id))}</span> • <span class="font-semibold">${escapeHtml(o.device)}</span>
                       <div class="text-[11px] text-gray-500">${escapeHtml(o.problem || '')}</div>
                     </div>
                     <div class="flex flex-col items-end gap-1.5 shrink-0"><span class="text-[11px] font-semibold text-teal-800">${escapeHtml(t((STATUS_META[o.status] || STATUS_META.new).labelKey))}</span><span class="font-semibold">${formatMoney(getOrderTotal(o))}</span><button type="button" onclick="event.stopPropagation(); openDirectPartModal('${escapeHtml(o.id)}')" class="px-2 py-1 rounded-lg bg-teal-50 text-teal-800 font-semibold">${currentLang === 'ru' ? '+ Запчасть без склада' : '+ Запчастина без складу'}</button></div>
@@ -3436,10 +3695,12 @@
           </div>
         </div>
       `, 'max-w-2xl');
+      rememberModalRecord('clients',client);
     }
 
     function saveClientCard(e, clientId) {
       e.preventDefault();
+      if(!checkModalRecord('clients',clientId,['name','phone','additionalPhones','notes']))return;
       const client = (db.clients || []).find(c => String(c.id) === String(clientId));
       if (!client) return;
       const phone = formatIntakePhone(document.getElementById('cc-phone').value.trim());
@@ -3493,7 +3754,7 @@
       if (!clientPhoneKey(phone)) { showToast('Вкажіть номер телефону','error'); return; }
       const additional = readAdditionalPhones('ac',phone); if (additional === null) return;
       db.clients.unshift({
-        id: 'cli_' + Date.now(),
+        id: crmUniqueId('cli'),
         name: document.getElementById('ac-name').value.trim(),
         phone, additionalPhones: additional,
         notes: document.getElementById('ac-notes').value.trim(),
@@ -3612,10 +3873,12 @@
           </form>
         </div>
       `, 'max-w-md');
+      rememberModalRecord('parts',part);
     }
 
     function submitAddPart(e, partId = '') {
       e.preventDefault();
+      if(partId&&!checkModalRecord('parts',partId,['name','sku','buyPrice','sellPrice']))return;
       const name = document.getElementById('ap-name').value.trim();
       const sku = document.getElementById('ap-sku').value.trim();
       const buyRaw = document.getElementById('ap-buy').value.trim();
@@ -3628,7 +3891,7 @@
       if (!part) {
         const qty = Number(document.getElementById('ap-qty').value);
         if (!Number.isInteger(qty)||qty<1) {showToast('Вкажіть кількість','error');return;}
-        part = {id:'part_'+Date.now(),qty}; db.parts.unshift(part);
+        part = {id:crmUniqueId('part'),qty}; db.parts.unshift(part);
       }
       Object.assign(part,{name,sku,buyPrice,sellPrice});
       saveDB(false,[['parts',part.id]]); closeModal(); renderWorkspace();
@@ -3903,7 +4166,7 @@
       if (!requireDirectorAccess()) return;
       const name = document.getElementById('new-branch-name').value.trim();
       if (!name) return;
-      db.branches.push({ id: 'br_' + Date.now(), name });
+      db.branches.push({ id: crmUniqueId('br'), name });
       saveDB(false, [['branches', db.branches.at(-1).id]]);
       refreshShellUI();
       renderWorkspace();
@@ -3981,7 +4244,7 @@
         }
       } else {
         db.employees.push({
-          id: 'emp_' + Date.now(),
+          id: crmUniqueId('emp'),
           name,
           role,
           active: true,
@@ -4088,11 +4351,11 @@
             <div class="bg-white p-5 rounded-2xl border border-gray-100 space-y-3">
               <h2 class="text-sm font-bold text-gray-900">Локальне резервне копіювання (Backup)</h2>
               <div class="text-[11px] text-gray-500">
-                Папка Backup: <span class="font-mono text-gray-800">${escapeHtml(StorageEngine.backupDir || 'Поруч із .exe (папка Backup)')}</span>
+                Локальна БД: <b>${StorageEngine.sqlite ? 'SQLite (crm.db)' : 'JSON / IndexedDB'}</b><br>Папка Backup: <span class="font-mono text-gray-800">${escapeHtml(StorageEngine.backupDir || 'Поруч із .exe (папка Backup)')}</span>
               </div>
               <div class="flex items-end gap-2">
                 <div class="flex-1">
-                  <label class="block font-semibold mb-1">Частота створення знімків backup_YYYY-MM-DD.json</label>
+                  <label class="block font-semibold mb-1">Частота створення знімків ${StorageEngine.sqlite ? 'SQLite (.db)' : 'JSON (.json)'}</label>
                   <select onchange="db.backupFrequency=this.value; saveDB();" class="w-full rounded-xl border border-gray-200 px-3 py-2 bg-white">
                     <option value="every_change" ${db.backupFrequency === 'every_change' ? 'selected' : ''}>При кожній зміні</option>
                     <option value="15m" ${db.backupFrequency === '15m' ? 'selected' : ''}>Кожні 15 хвилин</option>
@@ -4151,7 +4414,7 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
               <div>
                 <label class="block font-semibold mb-1">URL хмарного оновлення (посилання на index.html у GitHub)</label>
-                <input id="set-cloud-url" value="${escapeHtml(db.cloudUpdateUrl || '')}" onchange="db.cloudUpdateUrl=CloudUpdater.normalizeUpdateUrl(this.value); this.value=db.cloudUpdateUrl; saveDB(false, [['meta']]);" placeholder="https://raw.githubusercontent.com/ваше_імʼя/crm-update/main/index.html" class="w-full rounded-xl border border-gray-200 px-3 py-2" />
+                <input id="set-cloud-url" value="${escapeHtml(db.cloudUpdateUrl || '')}" onchange="db.cloudUpdateUrl=CloudUpdater.normalizeUpdateUrl(this.value); this.value=db.cloudUpdateUrl; saveDB(false, [['meta']]); CloudUpdater.scheduleCheck();" placeholder="https://raw.githubusercontent.com/ваше_імʼя/crm-update/main/index.html" class="w-full rounded-xl border border-gray-200 px-3 py-2" />
               </div>
               <div class="flex flex-wrap gap-2">
                 <button type="button" onclick="CloudUpdater.checkForUpdates(false)" class="px-3.5 py-2 rounded-xl bg-[#143430] text-white font-semibold">☁ Перевірити оновлення</button>
@@ -4288,7 +4551,7 @@
       let activeEmp = null;
       if (targetVal === '__new__') {
         activeEmp = {
-          id: 'emp_dir_' + Date.now(),
+          id: crmUniqueId('emp_dir'),
           name: newName,
           role: 'director',
           active: true,
@@ -4445,12 +4708,14 @@
           build: 'electron-builder --win portable'
         },
         devDependencies: {
-          electron: '^28.2.0',
-          'electron-builder': '^24.9.1'
+          electron: '^42.0.0',
+          'electron-builder': '^26.0.0'
         },
         build: {
           appId: 'com.servicecenter.crm',
           productName: 'ServiceCenter CRM',
+          files: ['index.html','main.js','preload.js','sqlite-store.js','sqlite-worker.js','crm.ico','package.json'],
+          asarUnpack: ['sqlite-worker.js','sqlite-store.js'],
           win: {
             target: 'portable',
             icon: 'crm.ico'
@@ -4462,6 +4727,7 @@
         "const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage } = require('electron');",
         "const path = require('path');",
         "const fs = require('fs');",
+        "const { Worker } = require('node:worker_threads');",
         "",
         "const gotLock = app.requestSingleInstanceLock();",
         "if (!gotLock) { app.quit(); process.exit(0); }",
@@ -4509,7 +4775,7 @@
         "",
         "  const hotUi = path.join(getBaseDir(), 'app_ui.html');",
         "  // Keep normal hot-update/rollback behavior. The user can replace app_ui.html with the new UI when rebuilding.",
-        "  if (fs.existsSync(hotUi)) mainWindow.loadFile(hotUi);",
+        "  if (fs.existsSync(hotUi) && fs.readFileSync(hotUi, 'utf8').includes('const SQLITE_STORAGE_API = 1;')) mainWindow.loadFile(hotUi);",
         "  else mainWindow.loadFile(path.join(__dirname, 'index.html'));",
         "",
         "  mainWindow.webContents.on('did-start-loading', () => { rendererFlushReady = false; });",
@@ -4549,28 +4815,26 @@
         "  await fsp.writeFile(tmp, data, 'utf8');",
         "  await fsp.rename(tmp, file);",
         "}",
-        "ipcMain.handle('load-db', async () => {",
-        "  try {",
-        "    const backupDir = ensureBackupDir();",
-        "    try { return { ok: true, backupDir, data: JSON.parse(await fsp.readFile(path.join(backupDir, 'crm_db.json'), 'utf8')) }; }",
-        "    catch (e) { if (e.code === 'ENOENT') return { ok: true, backupDir, data: null }; throw e; }",
-        "  } catch (e) { return { ok: false, error: e.message }; }",
-        "});",
-        "ipcMain.handle('save-db', (_e, dbObj, makeSnapshot) => {",
-        "  const job = saveQueue.then(async () => {",
-        "    const backupDir = ensureBackupDir();",
-        "    const json = JSON.stringify(dbObj);",
-        "    await atomicWrite(path.join(backupDir, 'crm_db.json'), json);",
-        "    if (makeSnapshot) {",
-        "      const d = new Date();",
-        "      const tag = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;",
-        "      await atomicWrite(path.join(backupDir, `backup_${tag}.json`), json);",
-        "    }",
-        "    return { ok: true, backupDir };",
-        "  });",
-        "  saveQueue = job.catch(e => console.error('DB save:', e));",
-        "  return job.catch(e => ({ ok: false, error: e.message }));",
-        "});",
+        "let sqlWorker = null, sqlId = 0;",
+        "const sqlPending = new Map();",
+        "function sqlCall(op, args = {}) {",
+        "  if (!sqlWorker) {",
+        "    const worker = new Worker(app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', 'sqlite-worker.js') : path.join(__dirname, 'sqlite-worker.js'), {workerData:{dir:ensureBackupDir()}});",
+        "    sqlWorker = worker;",
+        "    worker.on('message', res => { const cb=sqlPending.get(res.id); if(cb){sqlPending.delete(res.id);cb(res);} });",
+        "    const failed = error => { if(sqlWorker!==worker)return; sqlWorker=null; for(const cb of sqlPending.values())cb({ok:false,error:String(error)});sqlPending.clear(); };",
+        "    worker.on('error',failed);worker.on('exit',code=>failed('SQLite worker stopped: '+code));",
+        "  }",
+        "  return new Promise(resolve => { const id=++sqlId;sqlPending.set(id,resolve);try{sqlWorker.postMessage({id,op,...args});}catch(e){sqlPending.delete(id);resolve({ok:false,error:e.message});} });",
+        "}",
+        "function sqlQueued(op,args={}) {",
+        "  const job=saveQueue.then(()=>sqlCall(op,args)).then(res=>({...res,backupDir:ensureBackupDir()})).catch(e=>({ok:false,error:e.message}));",
+        "  saveQueue=job.then(()=>{});return job;",
+        "}",
+        "ipcMain.handle('load-db', () => sqlQueued('load'));",
+        "ipcMain.handle('save-db', (_e,data,snapshot,journal) => sqlQueued('save',{data,snapshot,journal}));",
+        "ipcMain.handle('sql-journal-get', (_e,key) => sqlQueued('journal-get',{key}));",
+        "ipcMain.handle('sql-journal-put', (_e,key,journal) => sqlQueued('journal-put',{key,journal}));",
         "// Flush renderer and disk queue before a real exit (closing to tray still hides the window).",
         "app.on('before-quit', (e) => {",
         "  if (quitReady || !mainWindow || mainWindow.isDestroyed()) return;",
@@ -4591,6 +4855,7 @@
         "",
         "ipcMain.handle('apply-hot-update', (_e, html) => {",
         "  try {",
+        "    if (typeof html !== 'string' || !html.includes('const SQLITE_STORAGE_API = 1;')) return {ok:false,error:'SQLite-compatible UI required'};",
         "    const dir = getBaseDir();",
         "    const target = path.join(dir, 'app_ui.html');",
         "    if (fs.existsSync(target)) fs.copyFileSync(target, path.join(dir, 'app_ui.backup.html'));",
@@ -4607,6 +4872,7 @@
         "    const target = path.join(dir, 'app_ui.html');",
         "    const backup = path.join(dir, 'app_ui.backup.html');",
         "    if (!fs.existsSync(backup)) return { ok: false, error: 'Резервна копія попереднього інтерфейсу не знайдена' };",
+        "    if (!fs.readFileSync(backup, 'utf8').includes('const SQLITE_STORAGE_API = 1;')) return {ok:false,error:'SQLite-compatible UI required'};",
         "    fs.copyFileSync(backup, target);",
         "    return { ok: true };",
         "  } catch (e) {",
@@ -4643,7 +4909,10 @@
         "contextBridge.exposeInMainWorld('electronAPI', {",
         "  isElectron: true,",
         "  loadDB: () => ipcRenderer.invoke('load-db'),",
-        "  saveDB: (dbObj, snap) => ipcRenderer.invoke('save-db', dbObj, snap),",
+        "  sqliteStorage: true,",
+        "  saveDB: (dbObj, snap, journal) => ipcRenderer.invoke('save-db', dbObj, snap, journal),",
+        "  getSyncJournal: (key) => ipcRenderer.invoke('sql-journal-get', key),",
+        "  putSyncJournal: (key,journal) => ipcRenderer.invoke('sql-journal-put', key,journal),",
         "  onFlushRequest: (callback) => { ipcRenderer.on('crm-flush-request', () => callback()); ipcRenderer.send('crm-flush-ready'); },",
         "  flushComplete: (ok) => ipcRenderer.send('crm-flush-complete', !!ok),",
         "  applyHotUpdate: (html) => ipcRenderer.invoke('apply-hot-update', html),",
@@ -4684,6 +4953,8 @@
         ...writeBase64File('package.json', utf8ToBase64(pkgJsonStr)),
         ...writeBase64File('main.js', utf8ToBase64(mainJsStr)),
         ...writeBase64File('preload.js', utf8ToBase64(preloadJsStr)),
+        ...writeBase64File('sqlite-store.js', 'J3VzZSBzdHJpY3QnOwpjb25zdCB7RGF0YWJhc2VTeW5jLCBiYWNrdXB9ID0gcmVxdWlyZSgnbm9kZTpzcWxpdGUnKTsKY29uc3QgZnMgPSByZXF1aXJlKCdub2RlOmZzJyk7CmNvbnN0IHBhdGggPSByZXF1aXJlKCdub2RlOnBhdGgnKTsKY29uc3QgQ09MUyA9IFsnb3JkZXJzJywnY2xpZW50cycsJ2VtcGxveWVlcycsJ2JyYW5jaGVzJywncGFydHMnXTsKY29uc3QgdmFsaWQgPSB2ID0+IHYgJiYgdHlwZW9mIHYgPT09ICdvYmplY3QnICYmICFBcnJheS5pc0FycmF5KHYpICYmICh0eXBlb2Ygdi5pbml0aWFsaXplZCA9PT0gJ2Jvb2xlYW4nIHx8IEFycmF5LmlzQXJyYXkodi5vcmRlcnMpKTsKY2xhc3MgU3RvcmUgewogIGNvbnN0cnVjdG9yKGRpcikgeyB0aGlzLmRpcj1kaXI7IHRoaXMuZmlsZT1wYXRoLmpvaW4oZGlyLCdjcm0uZGInKTsgdGhpcy5jb25uPW51bGw7IH0KICBvcGVuKCkgewogICAgaWYodGhpcy5jb25uKSByZXR1cm4gdGhpcy5jb25uOwogICAgZnMubWtkaXJTeW5jKHRoaXMuZGlyLHtyZWN1cnNpdmU6dHJ1ZX0pOwogICAgY29uc3QgYz1uZXcgRGF0YWJhc2VTeW5jKHRoaXMuZmlsZSk7CiAgICB0cnkgewogICAgICBjLmV4ZWMoJ1BSQUdNQSBqb3VybmFsX21vZGU9V0FMOyBQUkFHTUEgc3luY2hyb25vdXM9RlVMTDsgUFJBR01BIGJ1c3lfdGltZW91dD01MDAwOycpOwogICAgICBjLmV4ZWMoYENSRUFURSBUQUJMRSBJRiBOT1QgRVhJU1RTIHNldHRpbmdzKGtleSBURVhUIFBSSU1BUlkgS0VZLCBwYXlsb2FkIFRFWFQgTk9UIE5VTEwpOwogICAgICAgIENSRUFURSBUQUJMRSBJRiBOT1QgRVhJU1RTIGNvbGxlY3Rpb25zKG5hbWUgVEVYVCBQUklNQVJZIEtFWSwgc2hhcGUgVEVYVCBOT1QgTlVMTCk7CiAgICAgICAgQ1JFQVRFIFRBQkxFIElGIE5PVCBFWElTVFMgc3luY19xdWV1ZSh0YXJnZXQgVEVYVCBQUklNQVJZIEtFWSwgcmV2IElOVEVHRVIgTk9UIE5VTEwsIHBheWxvYWQgVEVYVCBOT1QgTlVMTCk7CiAgICAgICAgQ1JFQVRFIFRBQkxFIElGIE5PVCBFWElTVFMgc3RvcmFnZV9tZXRhKGtleSBURVhUIFBSSU1BUlkgS0VZLCB2YWx1ZSBURVhUIE5PVCBOVUxMKTtgKTsKICAgICAgZm9yKGNvbnN0IGNvbCBvZiBDT0xTKSBjLmV4ZWMoYENSRUFURSBUQUJMRSBJRiBOT1QgRVhJU1RTICR7Y29sfShrZXkgVEVYVCBQUklNQVJZIEtFWSwgcG9zaXRpb24gSU5URUdFUiBOT1QgTlVMTCwgcGF5bG9hZCBURVhUIE5PVCBOVUxMKTsgQ1JFQVRFIElOREVYIElGIE5PVCBFWElTVFMgJHtjb2x9X3Bvc2l0aW9uIE9OICR7Y29sfShwb3NpdGlvbik7YCk7CiAgICAgIHRoaXMuY29ubj1jOyByZXR1cm4gYzsKICAgIH0gY2F0Y2goZSkgeyBjLmNsb3NlKCk7IHRocm93IGU7IH0KICB9CiAgaW5pdGlhbGl6ZWQoKSB7IHJldHVybiAhIXRoaXMub3BlbigpLnByZXBhcmUoIlNFTEVDVCB2YWx1ZSBGUk9NIHN0b3JhZ2VfbWV0YSBXSEVSRSBrZXk9J2luaXRpYWxpemVkJyIpLmdldCgpOyB9CiAgbG9hZCgpIHsKICAgIGlmKCFmcy5leGlzdHNTeW5jKHRoaXMuZmlsZSkpIHJldHVybiB0aGlzLmxlZ2FjeSgpOwogICAgY29uc3QgYz10aGlzLm9wZW4oKTsKICAgIGlmKCF0aGlzLmluaXRpYWxpemVkKCkpIHJldHVybiB0aGlzLmxlZ2FjeSgpOwogICAgY29uc3Qgb2JqPU9iamVjdC5mcm9tRW50cmllcyhjLnByZXBhcmUoJ1NFTEVDVCBrZXkscGF5bG9hZCBGUk9NIHNldHRpbmdzJykuYWxsKCkubWFwKHI9PltyLmtleSxKU09OLnBhcnNlKHIucGF5bG9hZCldKSk7CiAgICBmb3IoY29uc3Qge25hbWUsc2hhcGV9IG9mIGMucHJlcGFyZSgnU0VMRUNUIG5hbWUsc2hhcGUgRlJPTSBjb2xsZWN0aW9ucycpLmFsbCgpKSB7CiAgICAgIGlmKCFDT0xTLmluY2x1ZGVzKG5hbWUpKSB0aHJvdyBFcnJvcignVW5rbm93biBjb2xsZWN0aW9uJyk7CiAgICAgIGNvbnN0IHJvd3M9Yy5wcmVwYXJlKGBTRUxFQ1Qga2V5LHBheWxvYWQgRlJPTSAke25hbWV9IE9SREVSIEJZIHBvc2l0aW9uYCkuYWxsKCk7CiAgICAgIG9ialtuYW1lXT1zaGFwZT09PSdhcnJheSc/cm93cy5tYXAocj0+SlNPTi5wYXJzZShyLnBheWxvYWQpKTpPYmplY3QuZnJvbUVudHJpZXMocm93cy5tYXAocj0+W3Iua2V5LEpTT04ucGFyc2Uoci5wYXlsb2FkKV0pKTsKICAgIH0KICAgIGlmKCF2YWxpZChvYmopKSB0aHJvdyBFcnJvcignSW52YWxpZCBTUUxpdGUgZGF0YWJhc2UnKTsKICAgIHJldHVybiB7ZGF0YTpvYmosIG1pZ3JhdGVkOnRydWV9OwogIH0KICBsZWdhY3koKSB7CiAgICBjb25zdCBwPXBhdGguam9pbih0aGlzLmRpciwnY3JtX2RiLmpzb24nKTsKICAgIGlmKCFmcy5leGlzdHNTeW5jKHApKSByZXR1cm4ge2RhdGE6bnVsbCxtaWdyYXRlZDpmYWxzZX07CiAgICBjb25zdCBkYXRhPUpTT04ucGFyc2UoZnMucmVhZEZpbGVTeW5jKHAsJ3V0ZjgnKS5yZXBsYWNlKC9eXHVGRUZGLywnJykpOwogICAgaWYoIXZhbGlkKGRhdGEpKSB0aHJvdyBFcnJvcignSW52YWxpZCBsZWdhY3kgSlNPTicpOwogICAgcmV0dXJuIHtkYXRhLG1pZ3JhdGVkOmZhbHNlfTsKICB9CiAgam91cm5hbCh0YXJnZXQpIHsgaWYoIWZzLmV4aXN0c1N5bmModGhpcy5maWxlKSkgcmV0dXJuIG51bGw7IGNvbnN0IHJvdz10aGlzLm9wZW4oKS5wcmVwYXJlKCdTRUxFQ1QgcGF5bG9hZCBGUk9NIHN5bmNfcXVldWUgV0hFUkUgdGFyZ2V0PT8nKS5nZXQodGFyZ2V0KTsgcmV0dXJuIHJvdz9KU09OLnBhcnNlKHJvdy5wYXlsb2FkKTpudWxsOyB9CiAgcHV0Sm91cm5hbCh0YXJnZXQsam91cm5hbCkgewogICAgaWYodHlwZW9mIHRhcmdldCE9PSdzdHJpbmcnfHwhdGFyZ2V0fHwhTnVtYmVyLmlzU2FmZUludGVnZXIoam91cm5hbD8ucmV2KXx8IUFycmF5LmlzQXJyYXkoam91cm5hbC5lbnRyaWVzKSkgdGhyb3cgRXJyb3IoJ0ludmFsaWQgc3luYyBqb3VybmFsJyk7CiAgICB0aGlzLm9wZW4oKS5wcmVwYXJlKCdJTlNFUlQgSU5UTyBzeW5jX3F1ZXVlKHRhcmdldCxyZXYscGF5bG9hZCkgVkFMVUVTKD8sPyw/KSBPTiBDT05GTElDVCh0YXJnZXQpIERPIFVQREFURSBTRVQgcmV2PWV4Y2x1ZGVkLnJldixwYXlsb2FkPWV4Y2x1ZGVkLnBheWxvYWQgV0hFUkUgZXhjbHVkZWQucmV2Pj1zeW5jX3F1ZXVlLnJldicpLnJ1bih0YXJnZXQsam91cm5hbC5yZXYsSlNPTi5zdHJpbmdpZnkoam91cm5hbCkpOwogIH0KICBzYXZlKGRhdGEsam91cm5hbD1udWxsKSB7CiAgICBpZighdmFsaWQoZGF0YSkpIHRocm93IEVycm9yKCdJbnZhbGlkIGRhdGFiYXNlIHNuYXBzaG90Jyk7CiAgICBjb25zdCBjPXRoaXMub3BlbigpOyBjb25zdCBmaXJzdD0hdGhpcy5pbml0aWFsaXplZCgpOwogICAgaWYoZmlyc3QgJiYgZnMuZXhpc3RzU3luYyhwYXRoLmpvaW4odGhpcy5kaXIsJ2NybV9kYi5qc29uJykpKSB7CiAgICAgIGNvbnN0IHA9cGF0aC5qb2luKHRoaXMuZGlyLCdjcm1fZGIuYmVmb3JlLXNxbGl0ZS5qc29uJyk7CiAgICAgIGlmKCFmcy5leGlzdHNTeW5jKHApKSBmcy5jb3B5RmlsZVN5bmMocGF0aC5qb2luKHRoaXMuZGlyLCdjcm1fZGIuanNvbicpLHAsZnMuY29uc3RhbnRzLkNPUFlGSUxFX0VYQ0wpOwogICAgfQogICAgbGV0IHdyaXRlcz0wOwogICAgYy5leGVjKCdCRUdJTiBJTU1FRElBVEUnKTsKICAgIHRyeSB7CiAgICAgIGNvbnN0IHNldHRpbmdzPW5ldyBNYXAoYy5wcmVwYXJlKCdTRUxFQ1Qga2V5LHBheWxvYWQgRlJPTSBzZXR0aW5ncycpLmFsbCgpLm1hcChyPT5bci5rZXksci5wYXlsb2FkXSkpOwogICAgICBjb25zdCBwdXQ9Yy5wcmVwYXJlKCdJTlNFUlQgSU5UTyBzZXR0aW5ncyhrZXkscGF5bG9hZCkgVkFMVUVTKD8sPykgT04gQ09ORkxJQ1Qoa2V5KSBETyBVUERBVEUgU0VUIHBheWxvYWQ9ZXhjbHVkZWQucGF5bG9hZCcpOwogICAgICBjb25zdCBkZWw9Yy5wcmVwYXJlKCdERUxFVEUgRlJPTSBzZXR0aW5ncyBXSEVSRSBrZXk9PycpOwogICAgICBjb25zdCBwcmVzZW50PW5ldyBTZXQoKTsKICAgICAgZm9yKGNvbnN0IFtrLHZdIG9mIE9iamVjdC5lbnRyaWVzKGRhdGEpKSB7CiAgICAgICAgaWYoQ09MUy5pbmNsdWRlcyhrKSYmdiAmJiB0eXBlb2Ygdj09PSdvYmplY3QnKSBjb250aW51ZTsKICAgICAgICBjb25zdCBzPUpTT04uc3RyaW5naWZ5KHYpOyBpZihzPT09dW5kZWZpbmVkKWNvbnRpbnVlOyBwcmVzZW50LmFkZChrKTsKICAgICAgICBpZihzZXR0aW5ncy5nZXQoaykhPT1zKXtwdXQucnVuKGsscyk7d3JpdGVzKys7fQogICAgICB9CiAgICAgIGZvcihjb25zdCBrIG9mIHNldHRpbmdzLmtleXMoKSlpZighcHJlc2VudC5oYXMoaykpe2RlbC5ydW4oayk7d3JpdGVzKys7fQogICAgICBmb3IoY29uc3QgY29sIG9mIENPTFMpIHsKICAgICAgICBjb25zdCB2PWRhdGFbY29sXTsKICAgICAgICBpZighdnx8dHlwZW9mIHYhPT0nb2JqZWN0Jyl7Yy5leGVjKGBERUxFVEUgRlJPTSAke2NvbH1gKTtjLnByZXBhcmUoJ0RFTEVURSBGUk9NIGNvbGxlY3Rpb25zIFdIRVJFIG5hbWU9PycpLnJ1bihjb2wpO2NvbnRpbnVlO30KICAgICAgICBjb25zdCBzaGFwZT1BcnJheS5pc0FycmF5KHYpPydhcnJheSc6J29iamVjdCc7CiAgICAgICAgYy5wcmVwYXJlKCdJTlNFUlQgSU5UTyBjb2xsZWN0aW9ucyhuYW1lLHNoYXBlKSBWQUxVRVMoPyw/KSBPTiBDT05GTElDVChuYW1lKSBETyBVUERBVEUgU0VUIHNoYXBlPWV4Y2x1ZGVkLnNoYXBlIFdIRVJFIHNoYXBlPD5leGNsdWRlZC5zaGFwZScpLnJ1bihjb2wsc2hhcGUpOwogICAgICAgIGNvbnN0IG9sZD1uZXcgTWFwKGMucHJlcGFyZShgU0VMRUNUIGtleSxwb3NpdGlvbixwYXlsb2FkIEZST00gJHtjb2x9YCkuYWxsKCkubWFwKHI9PltyLmtleSxyXSkpOwogICAgICAgIGNvbnN0IHVwPWMucHJlcGFyZShgSU5TRVJUIElOVE8gJHtjb2x9KGtleSxwb3NpdGlvbixwYXlsb2FkKSBWQUxVRVMoPyw/LD8pIE9OIENPTkZMSUNUKGtleSkgRE8gVVBEQVRFIFNFVCBwb3NpdGlvbj1leGNsdWRlZC5wb3NpdGlvbixwYXlsb2FkPWV4Y2x1ZGVkLnBheWxvYWRgKTsKICAgICAgICBjb25zdCByZW1vdmU9Yy5wcmVwYXJlKGBERUxFVEUgRlJPTSAke2NvbH0gV0hFUkUga2V5PT9gKTsKICAgICAgICBjb25zdCBzZWVuPW5ldyBTZXQoKSwgb2NjdXJyZW5jZXM9bmV3IE1hcCgpOwogICAgICAgIGZvcihjb25zdCBbaSxyb3ddIG9mIE9iamVjdC5lbnRyaWVzKHYpKSB7CiAgICAgICAgICBsZXQga2V5PWk7CiAgICAgICAgICBpZihzaGFwZT09PSdhcnJheScpe2NvbnN0IGJhc2U9SlNPTi5zdHJpbmdpZnkocm93Py5pZD8/bnVsbCk7IGNvbnN0IG49b2NjdXJyZW5jZXMuZ2V0KGJhc2UpfHwwO29jY3VycmVuY2VzLnNldChiYXNlLG4rMSk7a2V5PWJhc2UrJyMnK247fQogICAgICAgICAgY29uc3QgcG9zaXRpb249c2Vlbi5zaXplOyBzZWVuLmFkZChrZXkpO2NvbnN0IHBheWxvYWQ9SlNPTi5zdHJpbmdpZnkocm93KTsgY29uc3QgcHJldj1vbGQuZ2V0KGtleSk7CiAgICAgICAgICBpZighcHJldnx8cHJldi5wb3NpdGlvbiE9PXBvc2l0aW9ufHxwcmV2LnBheWxvYWQhPT1wYXlsb2FkKXt1cC5ydW4oa2V5LHBvc2l0aW9uLHBheWxvYWQpO3dyaXRlcysrO30KICAgICAgICB9CiAgICAgICAgZm9yKGNvbnN0IGtleSBvZiBvbGQua2V5cygpKWlmKCFzZWVuLmhhcyhrZXkpKXtyZW1vdmUucnVuKGtleSk7d3JpdGVzKys7fQogICAgICB9CiAgICAgIGlmKGpvdXJuYWwpIHRoaXMucHV0Sm91cm5hbChqb3VybmFsLnRhcmdldCxqb3VybmFsLnZhbHVlKTsKICAgICAgYy5wcmVwYXJlKCJJTlNFUlQgT1IgSUdOT1JFIElOVE8gc3RvcmFnZV9tZXRhIFZBTFVFUygnaW5pdGlhbGl6ZWQnLCcxJykiKS5ydW4oKTsKICAgICAgLy8gVmFsaWRhdGUgdGhlIGZpcnN0IG1pZ3JhdGlvbiBiZWZvcmUgY29tbWl0dGluZyAoaW5jbHVkaW5nIG9yZGVyIGFuZCB1bmtub3duIGZpZWxkcykuCiAgICAgIGlmKGZpcnN0KXtjb25zdCByb3VuZD10aGlzLmxvYWQoKS5kYXRhOyBmb3IoY29uc3QgayBvZiBPYmplY3Qua2V5cyhkYXRhKSkgaWYoSlNPTi5zdHJpbmdpZnkocm91bmRba10pIT09SlNPTi5zdHJpbmdpZnkoZGF0YVtrXSkpdGhyb3cgRXJyb3IoJ01pZ3JhdGlvbiBtaXNtYXRjaDogJytrKTt9CiAgICAgIGMuZXhlYygnQ09NTUlUJyk7IHJldHVybiB7d3JpdGVzLGZpcnN0fTsKICAgIH1jYXRjaChlKXtjLmV4ZWMoJ1JPTExCQUNLJyk7dGhyb3cgZTt9CiAgfQogIGFzeW5jIHNuYXBzaG90KCl7CiAgICBjb25zdCBkaXI9cGF0aC5qb2luKHRoaXMuZGlyLCdzbmFwc2hvdHMnKTtmcy5ta2RpclN5bmMoZGlyLHtyZWN1cnNpdmU6dHJ1ZX0pOwogICAgY29uc3Qgbm93PW5ldyBEYXRlKCk7Y29uc3QgdGFnPWAke25vdy5nZXRGdWxsWWVhcigpfS0ke1N0cmluZyhub3cuZ2V0TW9udGgoKSsxKS5wYWRTdGFydCgyLCcwJyl9LSR7U3RyaW5nKG5vdy5nZXREYXRlKCkpLnBhZFN0YXJ0KDIsJzAnKX1gOwogICAgY29uc3QgdGFyZ2V0PXBhdGguam9pbihkaXIsYGJhY2t1cF8ke3RhZ30uZGJgKTsgY29uc3QgdG1wPXRhcmdldCsnLicrcHJvY2Vzcy5waWQrJy50bXAnOwogICAgLy8gRGFpbHkgcm9sbGluZyBzbmFwc2hvdDogZnJlcXVlbmN5IGNvbnRyb2xzIHJlZnJlc2gsIG5vdCB1bmJvdW5kZWQgZnVsbCBjb3BpZXMuCiAgICBpZihmcy5leGlzdHNTeW5jKHRtcCkpZnMudW5saW5rU3luYyh0bXApOwogICAgdHJ5e2F3YWl0IGJhY2t1cCh0aGlzLm9wZW4oKSx0bXApO2NvbnN0IHRlc3Q9bmV3IERhdGFiYXNlU3luYyh0bXAse3JlYWRPbmx5OnRydWV9KTt0cnl7aWYodGVzdC5wcmVwYXJlKCdQUkFHTUEgcXVpY2tfY2hlY2snKS5nZXQoKS5xdWlja19jaGVjayE9PSdvaycpdGhyb3cgRXJyb3IoJ0JhY2t1cCBpbnRlZ3JpdHkgY2hlY2sgZmFpbGVkJyk7fWZpbmFsbHl7dGVzdC5jbG9zZSgpO31mcy5yZW5hbWVTeW5jKHRtcCx0YXJnZXQpO3JldHVybiB0YXJnZXQ7fQogICAgY2F0Y2goZSl7dHJ5e2ZzLnVubGlua1N5bmModG1wKTt9Y2F0Y2h7fXRocm93IGU7fQogIH0KICBjbG9zZSgpe2lmKHRoaXMuY29ubil7dGhpcy5jb25uLmNsb3NlKCk7dGhpcy5jb25uPW51bGw7fX0KfQptb2R1bGUuZXhwb3J0cz17U3RvcmV9Owo='),
+        ...writeBase64File('sqlite-worker.js', 'J3VzZSBzdHJpY3QnOwpjb25zdCB7cGFyZW50UG9ydCx3b3JrZXJEYXRhfT1yZXF1aXJlKCdub2RlOndvcmtlcl90aHJlYWRzJyk7CmNvbnN0IHtTdG9yZX09cmVxdWlyZSgnLi9zcWxpdGUtc3RvcmUnKTsKY29uc3Qgc3RvcmU9bmV3IFN0b3JlKHdvcmtlckRhdGEuZGlyKTtsZXQgcXVldWU9UHJvbWlzZS5yZXNvbHZlKCk7CnBhcmVudFBvcnQub24oJ21lc3NhZ2UnLG1zZz0+ewogIHF1ZXVlPXF1ZXVlLnRoZW4oYXN5bmMoKT0+ewogICAgdHJ5IHsKICAgICAgbGV0IHJlc3VsdDsKICAgICAgc3dpdGNoKG1zZy5vcCl7CiAgICAgICAgY2FzZSAnbG9hZCc6IHJlc3VsdD1zdG9yZS5sb2FkKCk7YnJlYWs7CiAgICAgICAgY2FzZSAnc2F2ZSc6IHtjb25zdCBzdGF0cz1zdG9yZS5zYXZlKG1zZy5kYXRhLG1zZy5qb3VybmFsKTtjb25zdCBzbmFwc2hvdD0obXNnLnNuYXBzaG90fHxzdGF0cy5maXJzdCk/YXdhaXQgc3RvcmUuc25hcHNob3QoKTpudWxsO3Jlc3VsdD17Li4uc3RhdHMsc25hcHNob3R9O2JyZWFrO30KICAgICAgICBjYXNlICdqb3VybmFsLWdldCc6cmVzdWx0PXtqb3VybmFsOnN0b3JlLmpvdXJuYWwobXNnLmtleSl9O2JyZWFrOwogICAgICAgIGNhc2UgJ2pvdXJuYWwtcHV0JzpzdG9yZS5wdXRKb3VybmFsKG1zZy5rZXksbXNnLmpvdXJuYWwpO3Jlc3VsdD17fTticmVhazsKICAgICAgICBkZWZhdWx0OnRocm93IEVycm9yKCdVbmtub3duIHN0b3JhZ2Ugb3BlcmF0aW9uJyk7CiAgICAgIH0KICAgICAgcGFyZW50UG9ydC5wb3N0TWVzc2FnZSh7aWQ6bXNnLmlkLG9rOnRydWUsLi4ucmVzdWx0fSk7CiAgICB9Y2F0Y2goZSl7cGFyZW50UG9ydC5wb3N0TWVzc2FnZSh7aWQ6bXNnLmlkLG9rOmZhbHNlLGVycm9yOmUubWVzc2FnZX0pO30KICB9KTsKfSk7Cg=='),
         ...writeBase64File('crm.ico', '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'),
         'echo [1/2] Vstanovlennya Electron ta electron-builder...',
         'call npm install',
@@ -4705,14 +4976,15 @@
       showToast('Файл BUILD_WINDOWS_EXE.bat завантажено!');
     }
 
-    let receiptDraft = null, receiptPreviewOrderId = null, receiptPreviewTimer = null, receiptEditorSaved = null;
+    let receiptDraft = null, receiptPreviewOrderId = null, receiptPreviewTimer = null, receiptEditorSaved = null, receiptEditorBase = null;
     const receiptLoadingDrafts = new WeakSet();
     function openReceiptEditorModal(initialTab = 'intake', orderId = null) {
       if (!requireDirectorAccess()) return;
       ensureReceiptTemplates();
       const tab = receiptEditorTab = initialTab === 'issue' ? 'issue' : 'intake';
       receiptPreviewOrderId = orderId;
-      const tpl = receiptDraft = JSON.parse(JSON.stringify(db.receiptTemplates[tab]));
+      receiptEditorBase = JSON.stringify(db.receiptTemplates[tab]);
+      const tpl = receiptDraft = JSON.parse(receiptEditorBase);
       const dims = getPaperDimensions(tpl);
 
       openModal(`
@@ -4914,8 +5186,9 @@
       e.preventDefault(); if (!requireDirectorAccess()) return;
       const tpl = readReceiptDraft(tab); if (!tpl) return;
       if (receiptLoadingDrafts.has(tpl)) return showToast('Зачекайте завершення обробки зображення.','error');
+      if (receiptEditorBase!==null && !FirebaseSync.same(FirebaseSync.canonical(db.receiptTemplates[tab]),FirebaseSync.canonical(JSON.parse(receiptEditorBase)))) return showToast('Шаблон змінено на іншому ПК. Перевірте дані перед повторним редагуванням.','error');
       const savedDraft=JSON.stringify(tpl);
-      ensureReceiptTemplates(); db.receiptTemplates[tab] = JSON.parse(savedDraft);
+      ensureReceiptTemplates(); db.receiptTemplates[tab] = JSON.parse(savedDraft); receiptEditorBase=savedDraft;
       saveDB(false, [['receiptTemplates']]);
       if (await StorageEngine.flush()) { if (receiptDraft === tpl) receiptEditorSaved=savedDraft; showToast('Шаблон квитанції збережено!'); }
       else showToast('Шаблон змінено, але запис на диск не підтверджено.','error');
@@ -4978,6 +5251,7 @@
 
     function importDbJson(e) {
       if (!requireDirectorAccess()) return;
+      if(db.firebaseConfig?.databaseURL){showToast('Імпорт JSON дозволено лише в локальну базу. Для відновлення хмари використовуйте окрему копію.','error');return;}
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
@@ -5022,7 +5296,8 @@
       app: null, database: null, rootRef: null, connected: false, online: false,
       _lastStatusText: 'Не підключено', _lastStatusColor: 'gray',
       collections: ['branches', 'employees', 'orders', 'clients', 'parts'],
-      baseline: new Map(), keys: new Map(), pending: new Map(), listeners: [],
+      baseline: new Map(), keys: new Map(), pending: new Map(), expected: new Map(), listeners: [],
+      _batch: null, _conflict: null, _rulesOK: false, _verifyJob:null,
       _pushTimer: null, _retryTimer: null, _renderTimer: null, _flight: null, _generation: 0,
       _changed: new Set(), _connecting: false, _journalOK: true, _journalRev: 0, _journalWrite: Promise.resolve(true), _deferred: new Map(),
       target(cfg = db.firebaseConfig) {
@@ -5040,6 +5315,10 @@
       },
       status() {
         if (!this._journalOK) return this.setStatus('Помилка локальної черги — зміни не надіслано', 'red');
+        const syncButton = document.getElementById('sync-all-status');
+        if (syncButton) { syncButton.textContent = this._conflict ? '⚠ Конфлікт синхронізації' : this.pending.size ? '☁ Черга: '+this.pending.size : this.online && this._rulesOK ? '☁ Firebase онлайн' : '☁ Синхронізація'; syncButton.classList?.toggle('text-amber-300',!!this._conflict); }
+        if (this._conflict) return this.setStatus('Конфлікт — локальні зміни збережено','red');
+        if (this.connected && this.online && !this._rulesOK) return this.setStatus('Очікуються правила Firebase 2.3.1','amber');
         if (this.pending.size) return this.setStatus((this.online ? 'Синхронізація: ' : 'Офлайн — у черзі: ') + this.pending.size, 'amber');
         this.setStatus(this.online ? 'Хмара онлайн (жива синхронізація)' : 'Хмара офлайн — локальна робота', this.online ? 'green' : 'amber');
       },
@@ -5076,11 +5355,17 @@
         this.baseline.set('meta', this.canonical(this.meta()));
         this.baseline.set('receiptTemplates', this.canonical(db.receiptTemplates));
       },
+      journalData() { return {rev:this._journalRev,entries:[...this.pending],aliases:[...this.keys],expected:[...this.expected],batch:this._batch,conflict:this._conflict}; },
       persistJournal() {
         if (!this.target()) return Promise.resolve(true);
         const key = this.journalKey(), rev = this._journalRev = Math.max(Date.now(), this._journalRev + 1);
-        const aliases = [...this.keys];
-        const journal = {rev, entries: [...this.pending], aliases};
+        const journal = this.journalData();
+        if (typeof StorageEngine !== "undefined" && StorageEngine.sqlite) {
+          this._journalOK=false;
+          const job=this._journalWrite.then(async()=>{try{const res=await window.electronAPI.putSyncJournal(key,journal);return !!res?.ok;}catch(e){console.error('SQLite outbox:',e);return false;}});
+          this._journalWrite=job;
+          return job.then(ok=>{if(this._journalRev===rev){this._journalOK=ok;this.status();}return ok;});
+        }
         try {
           localStorage.setItem(key, JSON.stringify(journal));
           this._journalOK = true;
@@ -5097,7 +5382,7 @@
         }
       },
       async restoreJournal() {
-        this.pending.clear(); this._journalOK = true;
+        this.pending.clear(); this.expected.clear(); this._batch=null; this._conflict=null; this._journalOK = true;
         if (!this.target()) return;
         try {
           const key = this.journalKey();
@@ -5105,20 +5390,28 @@
           try { const raw = localStorage.getItem(key); if (raw) local = JSON.parse(raw); } catch (e) { console.error('Local outbox:',e); }
           try { indexed = await StorageEngine.cacheGet(key); } catch (e) { console.error('IndexedDB outbox:',e); }
           if (Array.isArray(local)) local = {rev:0,entries:local,aliases:[]};
-          const saved = !indexed || (local && local.rev >= indexed.rev) ? local : indexed;
+          let saved = !indexed || (local && local.rev >= indexed.rev) ? local : indexed;
+          if (typeof StorageEngine !== "undefined" && StorageEngine.sqlite) {
+            const res=await window.electronAPI.getSyncJournal(key);
+            if(!res?.ok)throw new Error(res?.error||'SQLite outbox unavailable');
+            if(res.journal && (!saved || res.journal.rev >= (saved.rev||0))) saved=res.journal;
+            else if(saved){const imported={...saved,rev:saved.rev||0};const r=await window.electronAPI.putSyncJournal(key,imported);if(!r?.ok)throw new Error('Cannot migrate outbox');}
+          }
           if (saved) {
             this._journalRev = saved.rev || 0;
             for (const [path,k] of saved.aliases || []) this.keys.set(path,k);
             this.pending = new Map();
+            const savedExpected = new Map(saved.expected || []);
+            this._batch = saved.batch || null; this._conflict = saved.conflict || null;
             for (const [path,value] of saved.entries || []) {
               if (path === 'meta') {
                 if (value && typeof value === 'object') for (const [key,v] of Object.entries(value)) {
                   // Old whole-meta patches have no reliable evidence of an explicit password change.
-                  if (!PASSWORD_FIELDS.includes(key)) this.enqueue('meta/' + key,v);
+                  if (!PASSWORD_FIELDS.includes(key)) this.enqueue('meta/' + key,v,undefined,false);
                 }
               } else if (path.startsWith('meta/') && PASSWORD_FIELDS.includes(path.slice(5))) {
-                if (path === 'meta/directorPasswordHash' && typeof value === 'string' && value.trim()) this.enqueue(path,value.trim());
-              } else this.enqueue(path,value);
+                if (path === 'meta/directorPasswordHash' && typeof value === 'string' && value.trim()) this.enqueue(path,value.trim(),savedExpected.get(path),savedExpected.has(path));
+              } else this.enqueue(path,value,savedExpected.get(path),savedExpected.has(path));
             }
             if (this.pending.size) {
               const payload = this.buildStructuredPayload();
@@ -5134,33 +5427,50 @@
         const next = root[k] && typeof root[k] === 'object' ? {...root[k]} : {};
         root[k] = next; this.writePath(next, parts.slice(1), value);
       },
-      // Keep a non-overlapping update map; fold descendants into pending creates/deletes.
-      enqueue(path, value) {
-        for (const [parent, current] of this.pending) {
+      // Store the original value on the first edit; the baseline itself tracks the optimistic UI.
+      enqueue(path, value, before, known = true) {
+        for (const [parent,current] of this.pending) {
           if (path.startsWith(parent + '/')) {
             const next = current && typeof current === 'object' ? {...current} : {};
-            this.writePath(next, path.slice(parent.length + 1).split('/'), value);
-            this.pending.set(parent, this.canonical(next)); return;
+            this.writePath(next,path.slice(parent.length+1).split('/'),value);
+            this.pending.set(parent,this.canonical(next)); return;
           }
         }
-        for (const key of this.pending.keys()) if (key.startsWith(path + '/')) this.pending.delete(key);
-        this.pending.set(path, value);
-      },
-      compareRecord(path, value) {
-        const next = this.canonical(value), prev = this.baseline.get(path) ?? null;
-        if (this.same(next, prev)) return;
-        if (next === null || prev === null) this.enqueue(path, next);
-        else for (const key of new Set([...Object.keys(prev), ...Object.keys(next)])) {
-          const before = prev[key] ?? null, after = next[key] ?? null;
-          if (!this.same(before, after)) this.enqueue(path + '/' + key, after);
+        let original = known ? this.canonical(before) : undefined;
+        if (this.pending.has(path)) original = this.expected.get(path);
+        for (const key of [...this.pending.keys()]) if (key.startsWith(path+'/')) {
+          if (original !== undefined && this.expected.has(key)) {
+            const copy = original && typeof original==='object' ? {...original} : {};
+            this.writePath(copy,key.slice(path.length+1).split('/'),this.expected.get(key)); original=this.canonical(copy);
+          } else original=undefined;
+          this.pending.delete(key); this.expected.delete(key);
         }
-        if (next === null) this.baseline.delete(path); else this.baseline.set(path, next);
+        this.pending.set(path,value);
+        if (original !== undefined) this.expected.set(path,original); else this.expected.delete(path);
+      },
+      compareRecord(path,value) {
+        const next=this.canonical(value),prev=this.baseline.get(path)??null;
+        if(this.same(next,prev))return;
+        if(next===null||prev===null)this.enqueue(path,next,prev);
+        else for(const key of new Set([...Object.keys(prev),...Object.keys(next)])) {
+          const before=prev[key]??null,after=next[key]??null;
+          if(this.same(before,after))continue;
+          if(path.startsWith('orders/') && key==='statusEvents') {
+            // Status events are immutable and independently keyed, so an optimistic local
+            // event cannot hide another employee's event while a status conflict is pending.
+            for(const id of new Set([...Object.keys(before||{}),...Object.keys(after||{})])) {
+              const b=before?.[id]??null,a=after?.[id]??null;
+              if(!this.same(b,a))this.enqueue(path+'/statusEvents/'+id,a,b);
+            }
+          } else this.enqueue(path+'/'+key,after,before);
+        }
+        if(next===null)this.baseline.delete(path);else this.baseline.set(path,next);
       },
       capturePassword() {
         const credential = readDirectorCredential();
         if (!credential || !this.target()) return;
-        this.enqueue('meta/directorPasswordHash', credential);
         const prev = this.baseline.get('meta') || {};
+        this.enqueue('meta/directorPasswordHash', credential, prev.directorPasswordHash ?? null);
         this.baseline.set('meta', this.canonical({...prev, directorPasswordHash:credential}));
       },
       captureMeta() {
@@ -5170,7 +5480,7 @@
         const merged = {...previous};
         for (const [key,value] of Object.entries(next)) {
           if (PASSWORD_FIELDS.includes(key)) continue;
-          if (!this.same(previous[key],value)) this.enqueue('meta/' + key,value);
+          if (!this.same(previous[key],value)) this.enqueue('meta/' + key,value,previous[key] ?? null);
           merged[key] = value;
         }
         this.baseline.set('meta',this.canonical(merged));
@@ -5215,8 +5525,8 @@
         return val;
       },
       normalizeRecord(col, key, raw) {
-        if (!raw || typeof raw !== 'object') return null;
-        const row = {...raw}; if (row.id == null) row.id = key;
+        if (!raw || typeof raw !== 'object' || raw._crmDeleted === true) return null;
+        const row = {...raw}; delete row._crmRev; delete row._crmDeleted; if (row.id == null) row.id = key;
         if (col === 'orders') {
           row.works = Array.isArray(row.works) ? row.works.filter(Boolean) : row.works && typeof row.works === 'object' ? Object.values(row.works).filter(Boolean) : [];
           if (row.issuedDate) row.issuedDate = normalizeDateToIso(row.issuedDate) || row.issuedDate;
@@ -5231,7 +5541,7 @@
       },
       normalizeTemplates(raw) {
         if (!raw || typeof raw !== 'object') return;
-        db.receiptTemplates = {...raw};
+        db.receiptTemplates = {...raw}; delete db.receiptTemplates._crmRev;
         for (const tab of ['intake','issue']) {
           const tpl = db.receiptTemplates[tab];
           if (tpl?.images && !Array.isArray(tpl.images) && typeof tpl.images === 'object') db.receiptTemplates[tab] = {...tpl,images:Object.values(tpl.images)};
@@ -5271,6 +5581,7 @@
         if (receipt && typeof receipt === 'object') this.normalizeTemplates(receipt);
         db.initialized = true;
         normalizeAndMigrateDB(); ensureReceiptTemplates(); this.resetBaseline();
+        try { if(typeof RepairNotifications!=='undefined') RepairNotifications.rebuild(refresh); } catch(e) { console.warn('Notification index:',e); }
         if (refresh) {
           document.getElementById('setup-screen')?.classList.add('hidden');
           this.queueRender('all'); StorageEngine.save(false);
@@ -5289,6 +5600,7 @@
         if (this.same(prev,canonical)) return;
         const rows = db[col] || (db[col] = []);
         const oldIndex = rows.findIndex(r => this.recordKey(col,r.id) === key);
+        const oldId = oldIndex>=0 ? rows[oldIndex].id : key;
         if (next) {
           if (this.safeKey(next.id) !== key) this.keys.set(col + '/' + String(next.id),key);
           if (oldIndex >= 0) rows[oldIndex] = next; else rows.unshift(next);
@@ -5297,7 +5609,7 @@
           if (oldIndex >= 0) { this.keys.delete(col + '/' + String(rows[oldIndex].id)); rows.splice(oldIndex,1); }
           this.baseline.delete(path);
         }
-        if (col === 'orders') invalidateOrders();
+        if (col === 'orders') { invalidateOrders(); try { if(typeof RepairNotifications!=='undefined') RepairNotifications.onRecord(next?.id??oldId,next); } catch(e) { console.warn('Notification index:',e); } }
         this.queueRender(col); StorageEngine.save(false);
       },
       applySmall(node,raw) {
@@ -5360,12 +5672,12 @@
           }).catch(e => console.error('Initial reconciliation:',e));
         }
         for (const node of ['meta','receiptTemplates']) this.listen(this.rootRef.child(node),'value',s => this.applySmall(node,s.val()));
-        this.listen(this.database.ref('.info/connected'),'value',s => { this.online = s.val() === true; this.status(); if (this.online) this.schedulePush(); });
+        this.listen(this.database.ref('.info/connected'),'value',s => { this.online = s.val() === true; if(!this.online)this._rulesOK=false;this.status(); if(this.online) this.verifyRules().then(()=>{this.schedulePush();}); });
       },
       async stopConnection() {
         this._generation++; clearTimeout(this._pushTimer); clearTimeout(this._retryTimer); clearTimeout(this._renderTimer); this._renderTimer = null; this._changed.clear(); this._deferred.clear();
         for (const [ref,event,fn] of this.listeners) ref.off(event,fn);
-        this.listeners = []; this.connected = false; this.online = false; this._flight = null;
+        this.listeners = []; this.connected = false; this.online = false; this._rulesOK=false; this._verifyJob=null; this._flight = null;
         const old = this.app; this.app = null; this.database = null; this.rootRef = null;
         if (old) try { await old.delete(); } catch (e) { console.error('Firebase disconnect:',e); }
       },
@@ -5388,18 +5700,16 @@
           const snap = await Promise.race([this.rootRef.once('value'),new Promise((_,reject) => { timeout = setTimeout(() => reject(new Error('Таймаут зʼєднання (10 сек)')),10000); })]).finally(() => clearTimeout(timeout));
           const remote = snap.val();
           if (!this.applyRemoteSnapshot(remote) && db.initialized) {
-            // Explicit first creation only. Transaction avoids overwriting a DB created by another PC.
-            const payload = this.buildStructuredPayload();
-            const created = await this.rootRef.transaction(current => current == null ? payload : undefined);
-            if (!created.committed && created.snapshot.val()) this.applyRemoteSnapshot(created.snapshot.val());
-            else this.resetBaseline();
+            // A new cloud is seeded as guarded record creates, never by overwriting the root.
+            this.baseline.clear(); this.capture('*');
           }
           if (remote && !readDirectorCredential(remote.meta) && !readDirectorCredential(remote) && !this.hasPending('meta/directorPasswordHash')) {
             console.warn('Cloud master credential missing; preserving local credential without silently overwriting cloud.');
             if (isDirector()) showToast('У хмарі відсутній майстер-пароль. Власнику потрібно повторно зберегти його в розділі «Моя компанія».', 'error');
           }
-          this.connected = true; if (this.keys.size) this.persistJournal(); this.attachListeners(); this.status(); this.schedulePush();
-          if (!silent) showToast('Підключено до Firebase!');
+          this.connected = true; if (this.keys.size) this.persistJournal(); this.attachListeners(); this.status();
+          if(this.online) await this.verifyRules(); this.status(); this.schedulePush();
+          if (!silent) showToast(this._rulesOK?'Підключено до Firebase!':'Firebase: потрібні правила 2.3.1',this._rulesOK?'success':'error');
           return true;
         } catch (e) {
           console.error('Firebase connect:',e); await this.stopConnection();
@@ -5409,68 +5719,169 @@
           return false;
         } finally { this._connecting = false; }
       },
-      schedulePush() {
-        if (!this.target() || !this.pending.size) return;
-        this.status(); clearTimeout(this._pushTimer);
-        if (this.connected && this.online && !this._flight) this._pushTimer = setTimeout(() => this.flush(),180);
+      // The server must enforce record revisions and immutable operation IDs. Probe only a scratch node.
+      verifyRules() {
+        if(this._rulesOK)return Promise.resolve(true);
+        if(this._verifyJob)return this._verifyJob;
+        if(!this.online)return Promise.resolve(false);
+        const job=this.runRuleProbe();this._verifyJob=job;
+        return job.finally(()=>{if(this._verifyJob===job)this._verifyJob=null;});
       },
-      async flush() {
-        if (this._flight) return this._flight;
-        if (!this.pending.size) return true;
-        if (!this.connected || !this.online || !this.rootRef) return false;
-        clearTimeout(this._pushTimer);
-        const generation = this._generation, sent = new Map(this.pending);
-        const update = Object.fromEntries(sent);
-        if (typeof update['meta/directorPasswordHash'] === 'string' && update['meta/directorPasswordHash'].trim()) {
-          // Remove obsolete aliases only when an explicit credential update is sent.
-          for (const key of PASSWORD_FIELDS.slice(1)) update['meta/' + key] = null;
+      async runRuleProbe() {
+        this._rulesOK=false;
+        if (!this.rootRef) return false;
+        const generation=this._generation,ref=this.rootRef.child('_crmProbe/'+crmUniqueId('probe'));
+        let created=false;
+        const timed=async job=>{let timer;return Promise.race([job,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Rules check timeout')),5000);})]).finally(()=>clearTimeout(timer));};
+        try {
+          await timed(ref.set({_crmRev:1})); created=true;
+          try { await timed(ref.set({_crmRev:1,invalid:true})); }
+          catch(e) { if (String(e?.code||e?.message).toLowerCase().includes('permission_denied') || String(e?.message).toLowerCase().includes('permission denied')) { if(generation===this._generation&&this.online)this._rulesOK=true; } else throw e; }
+        } catch(e) { console.error('Firebase revision rule probe:',e); }
+        finally { if(created)try{await timed(ref.remove());}catch(e){console.warn('Probe cleanup:',e);} }
+        if(generation!==this._generation)return false;
+        if(!this._rulesOK) { this.setStatus('Встановіть правила Firebase 2.3.1 — запис призупинено','red'); showToast('Firebase: встановіть нові Rules. Локальні зміни залишаються у черзі.','error'); }
+        return this._rulesOK;
+      },
+      scopeRoot(path) { const a=path.split('/'); return this.collections.includes(a[0])?a.slice(0,2).join('/'):a[0]; },
+      readPath(value,path) { if(!path)return value??null; for(const key of path.split('/'))value=value?.[key];return value??null; },
+      rawView(root,raw) {
+        if(root==='meta') {
+          if(!raw)return null;
+          const view={initialized:Boolean(raw.initialized),companyName:raw.companyName||'',companyPhone:raw.companyPhone||'',companyAddress:raw.companyAddress||'',defaultWarrantyDays:Number(raw.defaultWarrantyDays)||30,defaultMasterId:String(raw.defaultMasterId||''),cloudUpdateUrl:raw.cloudUpdateUrl||''};
+          const pwd=readDirectorCredential(raw);if(pwd)view.directorPasswordHash=pwd;return this.canonical(view);
         }
-        // Multipath update is atomic, including order + stock changes.
-        if (!Object.prototype.hasOwnProperty.call(update,'meta')) update['meta/updatedAt'] = Date.now();
-        else if (update.meta) update.meta = {...update.meta,updatedAt:Date.now()};
-        const ref = this.rootRef;
-        const job = (async () => {
-          try {
-            if (!(await this.persistJournal())) return false;
-            if (generation !== this._generation) return false;
-            await ref.update(update);
-            if (generation !== this._generation) return false;
-            // Persist the local snapshot before removing acknowledged edits from the journal.
-            if (!(await StorageEngine.flush())) return false;
-            if (generation !== this._generation) return false;
-            for (const [path,value] of sent) if (this.pending.has(path) && this.pending.get(path) === value) this.pending.delete(path);
-            // Reconcile any remote change that arrived while an optimistic local patch was pending.
-            for (const [path, raw] of [...this._deferred]) {
-              if (this.hasPending(path)) continue;
-              this._deferred.delete(path);
-              const [col,key] = path.split('/');
-              if (key) this.applyRecord(col,key,raw); else this.applySmall(col,raw);
+        if(root==='receiptTemplates') {
+          if(!raw)return null;
+          const defaults=createDefaultReceiptTemplates(),view={...raw};delete view._crmRev;
+          for(const key of ['intake','issue']){const tpl={...defaults[key],...(view[key]||{})};if(tpl.images&&!Array.isArray(tpl.images))tpl.images=Object.values(tpl.images);view[key]=tpl;}
+          return this.canonical(view);
+        }
+        const [col,key]=root.split('/');return this.canonical(this.normalizeRecord(col,key,raw));
+      },
+      // Merge append-only works even if another employee appended a different line in between.
+      mergeWorks(before,after,current) {
+        const arr=v=>v&&typeof v==='object'?Object.keys(v).sort((a,b)=>Number(a)-Number(b)).map(k=>v[k]):[];
+        const b=arr(before),a=arr(after),c=arr(current);
+        if(a.length<=b.length||!b.every((v,i)=>this.same(v,a[i])))return undefined;
+        let i=0;for(const v of c)if(i<b.length&&this.same(v,b[i]))i++;
+        if(i!==b.length)return undefined;
+        const added=a.slice(b.length);if(added.some(v=>!v.lineId||c.some(w=>w.lineId===v.lineId)))return undefined;
+        return this.canonical([...c,...added]);
+      },
+      // Pure planning step; every changed record is guarded by its server revision.
+      planBatch(batch,records) {
+        const expected=new Map(batch.expected),groups=new Map(),updates={},conflicts=[],stock={};
+        for(const [path,value] of batch.entries){const root=this.scopeRoot(path);if(!groups.has(root))groups.set(root,[]);groups.get(root).push([path,value]);}
+        for(const [root,entries] of groups){
+          const raw=records.get(root)??null,view=this.rawView(root,raw);let next=raw&&typeof raw==='object'&&!raw._crmDeleted?{...raw}:{};
+          const rev=raw?._crmRev??0;
+          if(!Number.isSafeInteger(rev)||rev<0){conflicts.push({path:root,reason:'Невідома версія запису'});continue;}
+          for(const [path,desired] of entries){
+            const relative=path===root?'':path.slice(root.length+1),current=this.canonical(this.readPath(view,relative));
+            if(!expected.has(path)){conflicts.push({path,reason:'Стара черга без вихідного значення'});continue;}
+            const before=expected.get(path);let value=desired;
+            if(root.startsWith('orders/')&&!relative&&before===null&&desired!==null&&raw!==null){conflicts.push({path,reason:'Номер замовлення вже використано. Локальне замовлення збережено.'});continue;}
+            if(relative && view===null && !['meta','receiptTemplates'].includes(root)){conflicts.push({path,reason:'Запис видалено або відсутній'});continue;}
+            if(root.startsWith('parts/')&&relative==='qty'&&before!==null&&desired!==null){
+              const b=Number(before),a=Number(desired),c=Number(current);if(current===null||![b,a,c].every(x=>Number.isSafeInteger(x)&&x>=0)||c+a-b<0){conflicts.push({path,reason:'Недостатній залишок або некоректна кількість'});continue;}
+              value=c+a-b;stock[root.slice(6)]={before:c,after:value,delta:a-b};
+            } else if(!this.same(current,before)){
+              if(root.startsWith('orders/')&&relative==='works') { value=this.mergeWorks(before,desired,current);if(value===undefined){conflicts.push({path,reason:'Роботи змінено на іншому ПК'});continue;} }
+              else {conflicts.push({path,reason:'Поле змінено на іншому ПК'});continue;}
             }
-            await this.persistJournal(); this.status(); return true;
-          } catch (e) {
-            console.error('Firebase update:',e); if (generation === this._generation) this.setStatus('Помилка запису — зміни у черзі','red'); return false;
+            if(!relative)next=value===null?{_crmDeleted:true}:{...value};
+            else this.writePath(next,relative.split('/'),value);
+            if(path==='meta/directorPasswordHash')for(const k of PASSWORD_FIELDS.slice(1))delete next[k];
           }
+          updates[root]={...next,_crmRev:rev+1};
+        }
+        return {updates,conflicts,stock};
+      },
+      schedulePush() {
+        if (!this.target() || (!this.pending.size&&!this._batch)) return;
+        this.status(); clearTimeout(this._pushTimer);
+        if (this.connected && this.online && this._rulesOK && !this._flight && !this._conflict) this._pushTimer=setTimeout(()=>this.flush(),180);
+      },
+      // A batch ID and original values are persisted before transmission. Acknowledgement may be lost;
+      // an immutable operation marker written in the same atomic update makes retries safe.
+      async flush() {
+        if(this._flight)return this._flight;
+        if(!this.pending.size&&!this._batch)return true;
+        if(!this.connected||!this.online||!this._rulesOK||!this.rootRef||this._conflict)return false;
+        clearTimeout(this._pushTimer);
+        const gen=this._generation,ref=this.rootRef;
+        if(!this._batch)this._batch={id:crmUniqueId('op'),entries:[...this.pending],expected:[...this.expected],at:Date.now(),employee:String(db.currentUserId||'')};
+        const batch=this._batch,roots=[...new Set(batch.entries.map(([path])=>this.scopeRoot(path)))];
+        const marker=ref.child('_crmOps/'+batch.id);
+        const job=(async()=>{
+          try {
+            if(!(await this.persistJournal())||!(await StorageEngine.flush())||gen!==this._generation)return false;
+            let applied=(await marker.once('value')).exists();
+            for(let attempt=0;!applied&&attempt<3;attempt++){
+              if(gen!==this._generation||!this.online)return false;
+              const records=new Map(await Promise.all(roots.map(async root=>[root,(await ref.child(root).once('value')).val()])));
+              const plan=this.planBatch(batch,records);
+              if(plan.conflicts.length){
+                // The marker might have arrived after our first read (lost ACK / reconnect).
+                if((await marker.once('value')).exists()){applied=true;break;}
+                this._conflict={at:Date.now(),paths:plan.conflicts};await this.persistJournal();this.status();showToast('Конфлікт Firebase. Зміни збережені локально. Відкрийте журнал синхронізації.','error');return false;
+              }
+              plan.updates['_crmOps/'+batch.id]={at:typeof firebase!=='undefined'?firebase.database.ServerValue.TIMESTAMP:Date.now(),createdAt:batch.at,submittedBy:batch.employee,count:roots.length,records:roots.slice(0,20),...(Object.keys(plan.stock).length?{stock:plan.stock}:{})};
+              // Guard the SDK write limit rather than silently truncate an oversized bulk import.
+              if(new Blob([JSON.stringify(plan.updates)]).size>12000000){this._conflict={at:Date.now(),paths:[{path:'bulk',reason:'Занадто великий пакет. Потрібен окремий імпорт.'}]};await this.persistJournal();this.status();return false;}
+              try{await ref.update(plan.updates);applied=true;}catch(e){if(gen!==this._generation)return false;if((await marker.once('value')).exists()){applied=true;break;}if(attempt===2)throw e;}
+            }
+            if(!applied||gen!==this._generation)return false;
+            const acknowledged=new Map(await Promise.all(roots.map(async root=>[root,(await ref.child(root).once('value')).val()])));
+            if(gen!==this._generation)return false;
+            // Rebase edits made while the batch was in flight on the optimistic values they saw.
+            for(const [path,value] of batch.entries){
+              if(this.pending.has(path)&&this.same(this.pending.get(path),value)){this.pending.delete(path);this.expected.delete(path);continue;}
+              for(const key of this.pending.keys()){
+                if(key===path)this.expected.set(key,value);
+                else if(key.startsWith(path+'/'))this.expected.set(key,this.canonical(this.readPath(value,key.slice(path.length+1))));
+                else if(path.startsWith(key+'/')&&this.expected.has(key)){const old=this.expected.get(key);const copy=old&&typeof old==='object'?{...old}:{};this.writePath(copy,path.slice(key.length+1).split('/'),value);this.expected.set(key,this.canonical(copy));}
+              }
+            }
+            this._batch=null;this._conflict=null;
+            for(const root of roots){const raw=acknowledged.get(root);this._deferred.delete(root);const [col,key]=root.split('/');if(key)this.applyRecord(col,key,raw);else this.applySmall(col,raw);}
+            await StorageEngine.save(false);if(!(await StorageEngine.flush()))return false;
+            await this.persistJournal();this.status();return true;
+          }catch(e){console.error('Guarded Firebase update:',e);if(gen===this._generation)this.setStatus('Помилка запису — зміни у черзі','red');return false;}
         })();
-        this._flight = job;
-        const ok = await job;
-        if (generation === this._generation) { this._flight = null; if (ok) this.schedulePush(); else if (this.online && this.pending.size) this._pushTimer = setTimeout(() => this.flush(),5000); }
+        this._flight=job;const ok=await job;
+        if(gen===this._generation){this._flight=null;if(ok)this.schedulePush();else if(this.online&&this.pending.size&&!this._conflict)this._pushTimer=setTimeout(()=>this.flush(),5000);}
         return ok;
       },
       async manualUpload() {
-        if (!this.connected || !this.online) { showToast('Firebase офлайн','error'); return false; }
-        if (!confirm('УВАГА: повне завантаження замінить онлайн-базу локальною копією. Продовжити?')) return false;
-        if (!(await this.flush())) return false;
-        try {
-          const payload = this.buildStructuredPayload();
-          const result = await this.rootRef.transaction(current => {
-            const credential = readDirectorCredential(current?.meta) || readDirectorCredential(current) || readDirectorCredential(payload.meta);
-            if (!credential) return undefined;
-            return {...payload,meta:{...payload.meta,directorPasswordHash:credential}};
-          });
-          if (!result.committed) { showToast('Майстер-пароль відсутній. Повне завантаження скасовано.', 'error'); return false; }
-          return true;
-        }
-        catch (e) { showToast('Помилка Firebase: ' + e.message,'error'); return false; }
+        showToast('Повна перезапис бази вимкнена для захисту від конфліктів. Використовуйте звичайну синхронізацію.','error');return false;
+      },
+      async retryConflict(){if(this._flight)return;this._conflict=null;await this.persistJournal();if(!this._rulesOK)await this.verifyRules();this.status();this.schedulePush();this.showJournal();},
+      exportConflict(){
+        if(!requireDirectorAccess())return;
+        const data={database:db,journal:this.journalData(),exportedAt:new Date().toISOString()};
+        const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='crm-conflict-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+      },
+      async discardConflict(){
+        if(!requireDirectorAccess()||this._flight||!this.online||!this._conflict)return;
+        if(!confirm('Завантажте копію конфлікту перед продовженням. Усі локальні зміни у черзі будуть відкинуті, хмарні дані залишаться. Продовжити?'))return;
+        // Preserve the queue and local snapshot first; no destructive action if backup fails.
+        if(!(await StorageEngine.save(true))&&!(await StorageEngine.flush())){showToast('Не вдалося створити Backup','error');return;}
+        const rev=this._journalRev,gen=this._generation;
+        try{const archive=this.journalData(),key=this.journalKey()+'_conflict_'+crmUniqueId('archive');
+          if(StorageEngine.sqlite){const saved=await window.electronAPI.putSyncJournal(key,archive);if(!saved?.ok)throw Error('Cannot archive queue');}else await StorageEngine.cachePut(archive,key);
+          const snap=await this.rootRef.once('value');if(!snap.exists())throw Error('Cloud empty');if(rev!==this._journalRev||gen!==this._generation)throw Error('Черга змінилася; повторіть після збереження');this.pending.clear();this.expected.clear();this._batch=null;this._conflict=null;this._deferred.clear();this.applyRemoteSnapshot(snap.val());await StorageEngine.save(false);await StorageEngine.flush();await this.persistJournal();this.status();this.showJournal();}catch(e){showToast('Помилка відновлення: '+e.message,'error');}
+      },
+      showJournal(){
+        const paths=this._conflict?.paths||[];
+        openModal(`<div class="p-5 space-y-3 text-xs"><div class="flex justify-between"><h3 class="text-base font-bold">Журнал синхронізації</h3><button onclick="closeModal()">✕</button></div><p>${escapeHtml(this._lastStatusText)} · Черга: ${this.pending.size}</p>${paths.map(c=>`<div class="border rounded p-2 text-red-700 break-all">${escapeHtml(c.path)} — ${escapeHtml(c.reason)}</div>`).join('')}<p>Конфліктний пакет не перезаписує хмару. Локальні зміни зберігаються. Перед відкиданням завантажте копію та перевірте потрібні зміни.</p><div class="flex gap-2 flex-wrap"><button class="border rounded px-3 py-2" onclick="FirebaseSync.retryConflict()">Повторити / перевірити Rules</button>${isDirector()?'<button class="border rounded px-3 py-2" onclick="FirebaseSync.exportConflict()">Експорт локальної копії та черги</button>':''}<button class="border rounded px-3 py-2" onclick="FirebaseSync.showHistory()">Історія операцій</button>${isDirector()&&this._conflict?'<button class="border border-red-300 text-red-700 rounded px-3 py-2" onclick="FirebaseSync.discardConflict()">Відкинути всю чергу та прийняти хмару</button>':''}</div></div>`);
+      },
+      async showHistory(){
+        if(!this.rootRef||!this.online){showToast('Firebase офлайн','error');return;}
+        try{const snap=await this.rootRef.child('_crmOps').orderByChild('at').limitToLast(25).once('value'),entries=[];snap.forEach(child=>{const v=child.val();if(v&&typeof v==='object')entries.push(v);});entries.reverse();
+          openModal(`<div class="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"><div class="flex justify-between"><h3 class="text-base font-bold">Останні підтверджені операції</h3><button onclick="FirebaseSync.showJournal()">Назад</button></div><p>Профіль, що надіслав пакет; склад — зміна за весь пакет.</p>${entries.map(v=>`<div class="border rounded p-2"><b>${escapeHtml(new Date(v.at).toLocaleString())}</b> · ${escapeHtml((db.employees||[]).find(e=>String(e.id)===String(v.submittedBy))?.name||v.submittedBy||'—')} · ${Number(v.count)||0} записів<div class="text-gray-500 break-all">${escapeHtml(Object.values(v.records||{}).join(', '))}</div>${Object.entries(v.stock||{}).map(([id,m])=>`<div>${escapeHtml((db.parts||[]).find(p=>String(p.id)===id)?.name||id)}: ${Number(m.before)} → ${Number(m.after)} (${Number(m.delta)>0?'+':''}${Number(m.delta)})</div>`).join('')}</div>`).join('')||'<p>Операцій ще немає.</p>'}</div>`);
+        }catch(e){showToast('Помилка читання журналу: '+e.message,'error');}
       },
       async pullNow() {
         if (!this.connected || !this.online) { showToast('Firebase офлайн','error'); return; }
@@ -5521,8 +5932,8 @@
           <button type="button" onclick="FirebaseSync.pullNow()" class="px-3.5 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-100 font-semibold text-gray-700">
             ⬇ Завантажити з хмари зараз
           </button>
-          <button type="button" onclick="FirebaseSync.manualUpload().then(ok => { if(ok) showToast('Всю базу відправлено у хмару Firebase!'); })" class="px-3.5 py-2 rounded-xl bg-[#1c6457] hover:bg-[#154e44] text-white font-semibold">
-            ⬆ Відправити всю базу у хмару
+          <button type="button" onclick="FirebaseSync.showJournal()" class="px-3.5 py-2 rounded-xl bg-[#1c6457] hover:bg-[#154e44] text-white font-semibold">
+            Журнал синхронізації
           </button>
         </div>
       `;
@@ -5549,10 +5960,16 @@
       } catch (e) {}
 
       initCompactHeader();
+      AppScale.init();
+      if (StorageEngine.isElectron && !StorageEngine.sqlite) {
+        document.getElementById('app-shell')?.classList.add('hidden');
+        alert('CRM 2.3.x потребує нової збірки EXE з SQLite. Для старої збірки використовуйте 2.2.16.'); return;
+      }
       try { await StorageEngine.init(); } catch(e) {
         console.error(e); document.getElementById('app-shell')?.classList.add('hidden');
         alert(e.message + "\nНе створюйте нову базу. Перевірте папку Backup."); return;
       }
+      const migrationRequired = StorageEngine.sqlite && StorageEngine.needsMigration;
       const priorProfileId = db.currentUserId;
       const repairedDates = normalizeAndMigrateDB();
       if (!readLocalProfile() && priorProfileId && String(priorProfileId) === String(db.currentUserId)) rememberLocalProfile();
@@ -5560,7 +5977,11 @@
 
       FirebaseSync.resetBaseline();
       await FirebaseSync.restoreJournal();
-      if (repairedDates || priorProfileId !== db.currentUserId || StorageEngine._dirty) StorageEngine.save(false);
+      if (StorageEngine.sqlite && !FirebaseSync._journalOK) { alert('Помилка відновлення черги Firebase. Перевірте Backup.'); return; }
+      if (migrationRequired && db.initialized) {
+        await StorageEngine.save(true);
+        if (!(await StorageEngine.flush())) { alert('Не вдалося перенести базу в SQLite. Старий JSON не змінено.'); document.getElementById('app-shell')?.classList.add('hidden'); return; }
+      } else if (repairedDates || priorProfileId !== db.currentUserId || StorageEngine._dirty) StorageEngine.save(false);
       window.addEventListener('pagehide', () => StorageEngine.emergencySave());
       window.addEventListener('beforeunload', event => {
         if (StorageEngine._durableRev < StorageEngine._rev && (StorageEngine._dirty || StorageEngine._saving)) {
@@ -5581,13 +6002,14 @@
 
       FirebaseSync.setStatus(StorageEngine.isElectron ? t('storageBackupActive') : t('storageBrowser'), 'green');
       checkFirstRunSetup();
+      RepairNotifications.init();
       setLang(currentLang);
 
       if (db.firebaseConfig && db.firebaseConfig.databaseURL) {
         FirebaseSync.connect(db.firebaseConfig, true);
       }
 
-      CloudUpdater.scheduleCheck();
+      CloudUpdater.start();
     });
   </script>
 </body>
