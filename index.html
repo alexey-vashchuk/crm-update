@@ -205,6 +205,10 @@
       #notice-panel[hidden], #notice-count[hidden] { display: none !important; }
     }
     @media print { body { zoom: 1 !important; } }
+
+.crm-context-menu{position:fixed;z-index:10000;min-width:190px;padding:5px;background:#fff;color:#1f2937;border:1px solid #d1d5db;border-radius:8px;box-shadow:0 6px 20px #0002;font:12px 'Segoe UI',sans-serif}
+.crm-context-menu button{display:flex;align-items:center;justify-content:space-between;gap:20px;width:100%;padding:8px 10px;border:0;border-radius:4px;text-align:left;background:transparent;cursor:pointer}
+.crm-context-menu button:hover:not(:disabled){background:#e5f3f0}.crm-context-menu button:disabled{opacity:.4;cursor:default}.crm-context-shortcut{color:#6b7280}
   </style>
   <style id="dynamic-print-style"></style>
 </head>
@@ -449,8 +453,8 @@
     // =========================================================================
     // 0. APPLICATION VERSION & CLOUD UPDATE METADATA
     // =========================================================================
-    const APP_VERSION = '2.3.5';
-    const APP_BUILD_DATE = '2026-12-01';
+    const APP_VERSION = '2.3.6';
+    const APP_BUILD_DATE = '2026-12-04';
     const STORAGE_KEY = 'sc_crm_db_v2';
 
 
@@ -840,6 +844,54 @@
       return !!key && getClientPhones(client).some(p => clientPhoneKey(p) === key);
     }
     function clientPhoneDisplay(client) { return getClientPhones(client).join(' · '); }
+    function normalizeClientName(name) { return String(name || '').trim().replace(/\s+/g,' ').toLowerCase(); }
+    // Source of truth: client ID; legacy records are matched only on unique name + phone.
+    let clientContactIndex = null;
+    function invalidateClientContacts() { clientContactIndex = null; if (typeof searchCache !== 'undefined') searchCache = new WeakMap(); }
+    function getClientContactIndex() {
+      if (clientContactIndex && clientContactIndex.db === db && clientContactIndex.rows === db.clients) return clientContactIndex;
+      const ids = new Map(), legacy = new Map();
+      for (const c of db.clients || []) {
+        if (!c || c.id == null) continue;
+        ids.set(String(c.id), c);
+        const name = normalizeClientName(c.name);
+        if (!name) continue;
+        for (const phone of getClientPhones(c)) {
+          const k = clientPhoneKey(phone); if (!k) continue;
+          const key = JSON.stringify([name,k]);
+          if (!legacy.has(key)) legacy.set(key,c);
+          else if (legacy.get(key) !== c) legacy.set(key,null);
+        }
+      }
+      return clientContactIndex = {db,rows:db.clients,ids,legacy};
+    }
+    function resolveOrderClient(order) {
+      if (!order) return null;
+      const index = getClientContactIndex();
+      if (order.clientId != null && String(order.clientId)) return index.ids.get(String(order.clientId)) || null;
+      const name=normalizeClientName(order.clientName), phone=clientPhoneKey(order.clientPhone);
+      return name && phone ? index.legacy.get(JSON.stringify([name,phone])) || null : null;
+    }
+    function orderClientContact(order) {
+      const client = resolveOrderClient(order);
+      if (!client) return {name:order?.clientName || '', phone:order?.clientPhone || '', phones:uniqueClientPhones([order?.clientPhone])};
+      const phones = getClientPhones(client);
+      const selected = phones.find(p=>clientPhoneKey(p) === clientPhoneKey(order.clientPhone));
+      return {name:client.name || '', phone:selected || client.phone || phones[0] || '', phones};
+    }
+    function orderWithClientContact(order) {
+      const contact=orderClientContact(order); return {...order,clientName:contact.name,clientPhone:contact.phone};
+    }
+    function orderClientPhoneMatches(order, query) {
+      const text=String(query||'').trim(), digits=text.replace(/\D/g,'');
+      if (!digits || !/^[+\d\s().-]+$/.test(text)) return false;
+      const key=clientPhoneKey(text);
+      return orderClientContact(order).phones.some(p=>p.replace(/\D/g,'').includes(digits) || (key && clientPhoneKey(p)===key));
+    }
+    function orderClientSearchFields(order) {
+      const c=orderClientContact(order);
+      return [c.name,c.phone,...c.phones,...c.phones.map(p=>p.replace(/\D/g,'')),...c.phones.map(clientPhoneKey)];
+    }
 
     function toArrayFromFirebase(val) {
       if (!val) return [];
@@ -2137,8 +2189,8 @@
       });
 
       if (q) {
-        tabList = tabList.filter(o => searchTextMatches(q, [
-          o.id, getOrderDisplayNumber(o), o.createdAt, o.clientName, o.clientPhone, String(o.clientPhone || '').replace(/\D/g, ''),
+        tabList = tabList.filter(o => orderClientPhoneMatches(o,q) || searchTextMatches(q, [
+          o.id, getOrderDisplayNumber(o), o.createdAt, ...orderClientSearchFields(o),
           o.device, o.serial, o.problem, o.completeness, o.description, o.masterName,
           ...(Array.isArray(o.works) ? o.works.map(w => w && (w.title || w.name)) : [])
         ], o));
@@ -2158,7 +2210,7 @@
         } else if (ordersSortField === 'device') {
           cmp = orderCollator.compare(String(a.device || ''), String(b.device || ''));
         } else if (ordersSortField === 'clientName') {
-          cmp = orderCollator.compare(String(a.clientName || ''), String(b.clientName || ''));
+          cmp = orderCollator.compare(orderClientContact(a).name, orderClientContact(b).name);
         } else if (ordersSortField === 'status') {
           cmp = orderCollator.compare(String(a.status || ''), String(b.status || ''));
         } else if (ordersSortField === 'warrantyUntil') {
@@ -2312,8 +2364,8 @@
             <div class="text-[11px] text-gray-600 line-clamp-2 mt-0.5">${escapeHtml(order.problem || '')}</div>
           </td>
           <td class="py-3 px-3.5 align-top whitespace-nowrap">
-            <div class="font-semibold text-gray-900">${escapeHtml(order.clientName)}</div>
-            <div class="text-[11px] text-gray-500">${escapeHtml(order.clientPhone)}</div>
+            <div class="font-semibold text-gray-900">${escapeHtml(orderClientContact(order).name)}</div>
+            <div class="text-[11px] text-gray-500">${escapeHtml(orderClientContact(order).phone || '—')}</div>
           </td>
           <td class="py-3 px-3.5 align-top whitespace-nowrap">
             <span class="inline-flex items-center px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${stMeta.badge}">
@@ -2372,8 +2424,8 @@
                 <div id="co-client-suggest" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-30 max-h-44 overflow-y-auto"></div>
               </div>
               <div>
-                <label class="block font-semibold text-gray-700 mb-1">Телефон клієнта *</label>
-                <input id="co-client-phone" required autocomplete="off" value="${escapeHtml(initPhone)}" oninput="onCreateOrderPhoneInput(this)" type="tel" placeholder="0XX-XXX-XX-XX або інший номер" class="w-full rounded-xl border border-gray-200 px-3 py-2 focus:outline-none focus:border-[#1c6457]" />
+                <label class="block font-semibold text-gray-700 mb-1">Телефон клієнта (необов’язково)</label>
+                <input id="co-client-phone" autocomplete="off" value="${escapeHtml(initPhone)}" oninput="onCreateOrderPhoneInput(this)" type="tel" placeholder="0XX-XXX-XX-XX або інший номер" class="w-full rounded-xl border border-gray-200 px-3 py-2 focus:outline-none focus:border-[#1c6457]" />
                 <div id="co-client-phone-hint" class="text-[11px] text-teal-700 mt-0.5"></div>
                 <div id="co-client-phone-options" class="flex flex-wrap gap-1 mt-1">${renderClientPhoneOptions(prefillClient)}</div>
                 ${additionalPhonesEditor('co')}
@@ -2460,12 +2512,19 @@
       box.classList.remove('hidden');
     }
 
-    // Format domestic numbers as they are typed; keep other numbering plans intact.
+    // Format unprefixed numbers up to ten digits and Ukrainian international numbers; keep other numbering plans intact.
     function formatIntakePhone(raw) {
       const str = String(raw ?? '');
       const digits = str.replace(/\D/g, '');
-      if (!/^[\d\s()-]+$/.test(str) || !digits.startsWith('0') || digits.length > 10) return str;
-      return [digits.slice(0,3), digits.slice(3,6), digits.slice(6,8), digits.slice(8,10)].filter(Boolean).join('-');
+      const group = d => [d.slice(0,3), d.slice(3,6), d.slice(6,8), d.slice(8,10)].filter(Boolean).join('-');
+      if (!/^[+\d\s().-]+$/.test(str)) return str;
+      // Explicit Ukrainian international prefix; never infer a foreign country code.
+      if (/^(?:\+380|00380)/.test(str.replace(/[\s().-]/g,'')) && /^(?:00380|380)\d{9}$/.test(digits)) {
+        return (digits.startsWith('00') ? '0038 ' : '+38 ') + group('0'+digits.slice(-9));
+      }
+      if (/^380\d{9}$/.test(digits) && !str.startsWith('+')) return '+38 '+group('0'+digits.slice(-9));
+      if (str.trim().startsWith('+') || digits.startsWith('00') || digits.length > 10) return str;
+      return group(digits);
     }
 
     function formatIntakePhoneInput(inp) {
@@ -2501,7 +2560,8 @@
       if (inp && phone) { inp.value = formatIntakePhone(phone); onCreateOrderPhoneInput(inp); }
     }
     function findIntakeClient(phone, name, selectedId = '') {
-      if (!clientPhoneKey(phone)) return null;
+      const chosen = (db.clients || []).find(c=>String(c.id)===String(selectedId) && normalizeClientName(c.name)===normalizeClientName(name));
+      if (!clientPhoneKey(phone)) return !String(phone||'').trim() ? chosen || null : null;
       const matches = (db.clients || []).filter(c=>clientHasPhone(c,phone));
       const selected = matches.find(c=>String(c.id)===String(selectedId));
       if (selected) return selected;
@@ -2544,7 +2604,7 @@
       e.preventDefault();
       const clientName = document.getElementById('co-client-name').value.trim();
       const clientPhone = formatIntakePhone(document.getElementById('co-client-phone').value.trim());
-      if (!clientPhoneKey(clientPhone)) { showToast('Вкажіть номер телефону', 'error'); return; }
+      if (clientPhone && !clientPhoneKey(clientPhone)) { showToast('Перевірте номер телефону', 'error'); return; }
       const additional = readAdditionalPhones('co',clientPhone); if (additional === null) return;
       const existingClient = findIntakeClient(clientPhone,clientName,document.getElementById('co-client-id')?.value);
       if (!existingClient && (db.clients || []).some(c=>clientHasPhone(c,clientPhone))) { showToast('Знайдено кілька клієнтів із цим номером. Виберіть клієнта за ПІБ.','error'); return; }
@@ -2571,7 +2631,7 @@
         id: newOrderId,
         branchId,
         createdAt: getCurrentDateTimeStr(),
-        clientName,
+        clientName: liveClient?.name || clientName,
         clientPhone,
         clientId,
         device,
@@ -2683,7 +2743,7 @@
                 ${order.warrantyReturnFrom ? `<span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">Повернення по гарантії з #${escapeHtml(order.warrantyReturnFrom)}</span>` : ''}
               </div>
               <div class="text-sm font-semibold text-gray-800 mt-1">${escapeHtml(order.device)} ${order.serial ? `<span class="text-xs font-mono text-gray-400">(S/N / IMEI: ${escapeHtml(order.serial)})</span>` : ''} <button type="button" onclick="openEditOrderDeviceModal('${escapeHtml(order.id)}')" class="ml-1 text-xs text-teal-700 hover:underline font-semibold">Редагувати</button></div>
-              <div class="text-xs text-gray-600 mt-0.5">Клієнт: <strong>${escapeHtml(order.clientName)}</strong> • ${escapeHtml(order.clientPhone)}</div>
+              <div class="text-xs text-gray-600 mt-0.5" id="order-client-summary" data-order-id="${escapeHtml(order.id)}">Клієнт: <strong data-contact-name>${escapeHtml(orderClientContact(order).name)}</strong> • <span data-contact-phone>${escapeHtml(orderClientContact(order).phone || '—')}</span> <button type="button" onclick="openOrderClientEditor('${escapeHtml(order.id)}')" class="ml-1 text-teal-700 hover:underline font-semibold">Редагувати клієнта</button></div>
             </div>
             <button onclick="closeModal()" class="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 font-bold text-sm">✕</button>
           </div>
@@ -2762,11 +2822,6 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="font-bold text-gray-800">Виконані роботи та встановлені запчастини</span>
               <div class="flex flex-wrap items-center gap-1.5">
-                ${Number(order.estimatedPrice) > 0 && total === 0 ? `
-                  <button type="button" onclick="applyEstimatedPriceToWorks('${escapeHtml(order.id)}')" class="px-3 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold">
-                    + Взяти орієнт. суму (${formatMoney(order.estimatedPrice)}) як підсумок
-                  </button>
-                ` : ''}
                 <button type="button" onclick="openDirectPartModal('${escapeHtml(order.id)}')" class="px-3 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold">${currentLang === 'ru' ? '+ Запчасть без склада' : '+ Запчастина без складу'}</button>
                 <button type="button" onclick="openAddPartToOrderModal('${escapeHtml(order.id)}')" class="px-3 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-semibold">
                   + Списати зі складу
@@ -2856,37 +2911,6 @@
       saveDB(false, [['orders', orderId]]);
       renderWorkspace();
       openOrderModal(orderId);
-    }
-
-    function applyEstimatedPriceToWorks(orderId) {
-      const order = (db.orders || []).find(o => String(o.id) === String(orderId));
-      if (!order) return;
-      const est = Number(order.estimatedPrice) || 0;
-      if (est <= 0) return;
-      if (!Array.isArray(order.works)) order.works = toArrayFromFirebase(order.works);
-      order.works.push({ lineId: crmUniqueId('line'), title: 'Виконані роботи', price: est, type: 'work' });
-      saveDB(false, [['orders', orderId]]);
-      renderWorkspace();
-      openOrderModal(orderId);
-      showToast(`Орієнтовну суму (${formatMoney(est)}) додано до підсумку!`);
-    }
-
-    function convertAllEstimatedToFinalWorks() {
-      if (!requireDirectorAccess()) return;
-      let updated = 0;
-      (db.orders || []).forEach(o => {
-        if (!o || o.deleted) return;
-        const tot = getOrderTotal(o);
-        const est = Number(o.estimatedPrice) || 0;
-        if (tot === 0 && est > 0) {
-          if (!Array.isArray(o.works)) o.works = toArrayFromFirebase(o.works);
-          o.works.push({ lineId: crmUniqueId('line'), title: 'Виконані роботи', price: est, type: 'work' });
-          updated++;
-        }
-      });
-      saveDB(true, [['orders']]);
-      renderWorkspace();
-      showToast(`Оновлено ремонтів: ${updated}`);
     }
 
     function updateOrderStatus(orderId, newStatus) {
@@ -3323,6 +3347,7 @@
     // 12. RECEIPT RENDERING & PRINTING (TOP-LEFT ANCHORED + WARRANTY DATE FIX)
     // =========================================================================
     function applyReceiptPlaceholders(text, order) {
+      order=orderWithClientContact(order);
       const branch = (db.branches || []).find(b => b.id === order.branchId) || (db.branches || [])[0] || {};
       const total = getOrderTotal(order);
       const wDays = Math.max(0, Number(order.warrantyDays ?? db.defaultWarrantyDays ?? 0) || 0);
@@ -3346,6 +3371,7 @@
     }
 
     function renderSingleReceiptCopyHtml(order, type, tpl) {
+      order=orderWithClientContact(order);
       const isIntake = type === 'intake';
       const branch = (db.branches || []).find(b => b.id === order.branchId) || (db.branches || [])[0] || {};
       const works = Array.isArray(order.works) ? order.works : toArrayFromFirebase(order.works);
@@ -3491,6 +3517,7 @@
     function receiptLogoImages(tpl) { return (tpl.images || []).filter(img=>img.placement === 'logo').map(img=>receiptImageHtml(img,false)).join(''); }
     function receiptDisplayDate(value) { const iso = normalizeDateToIso(value); return iso ? iso.split('-').reverse().join('.') : '—'; }
     function renderClassicReceipt(order,type,tpl) {
+      order=orderWithClientContact(order);
       const intake = type === 'intake';
       const branch = (db.branches || []).find(b=>String(b.id)===String(order.branchId)) || {};
       const works = Array.isArray(order.works) ? order.works : toArrayFromFirebase(order.works);
@@ -3526,7 +3553,7 @@
     // =========================================================================
     function getClientCounts() {
       if (clientCountsCache) return clientCountsCache;
-      const byPhone = new Map(), byName = new Map(), byId = new Map();
+      const byPhone = new Map(), byId = new Map();
       const add = (map,key,order) => { if (!key) return; if (!map.has(key)) map.set(key,new Set()); map.get(key).add(order); };
       for (const o of db.orders || []) {
         if (!o || o.deleted) continue;
@@ -3534,17 +3561,14 @@
         else {
           const key = clientPhoneKey(o.clientPhone);
           add(byPhone,key,o);
-          // Preserve the legacy name fallback for orders without a client ID.
-          add(byName,String(o.clientName || '').trim().toLowerCase(),o);
         }
       }
-      return clientCountsCache = {byPhone,byName,byId};
+      return clientCountsCache = {byPhone,byId};
     }
     function getClientHistory(client, index = getClientCounts()) {
       const result = new Set(index.byId.get(String(client.id)) || []);
       const keys = getClientPhones(client).map(clientPhoneKey).filter(Boolean);
-      for (const key of keys) for (const o of index.byPhone.get(key) || []) result.add(o);
-      for (const o of index.byName.get(String(client.name || '').trim().toLowerCase()) || []) result.add(o);
+      for (const key of keys) for (const o of index.byPhone.get(key) || []) if (resolveOrderClient(o) === client) result.add(o);
       return [...result];
     }
     function clientMatchesSearch(client, query) {
@@ -3574,7 +3598,7 @@
       const box = document.getElementById(prefix+'-extra-phones');
       const values = Array.from(box?.querySelectorAll('[data-extra-phone]') || [], el=>formatIntakePhone(el.value.trim())).filter(Boolean);
       if (values.some(v=>!clientPhoneKey(v))) { showToast('Перевірте додаткові номери телефону','error'); return null; }
-      return uniqueClientPhones([primary,...values]).slice(1);
+      return uniqueClientPhones(values).filter(v=>!primary || clientPhoneKey(v)!==clientPhoneKey(primary));
     }
     function openOrderForClient(clientId) {
       const c = (db.clients || []).find(c=>String(c.id) === String(clientId));
@@ -3640,7 +3664,7 @@
       `;
     }
 
-    function openClientCardModal(clientId) {
+    function openClientCardModal(clientId, returnOrderId = null) {
       const client = (db.clients || []).find(c => String(c.id) === String(clientId));
       if (!client) return;
       const history = getClientHistory(client);
@@ -3651,7 +3675,7 @@
             <button onclick="closeModal()" class="text-gray-400 font-bold">✕</button>
           </div>
 
-          <form onsubmit="saveClientCard(event, '${escapeHtml(client.id)}')" class="space-y-3">
+          <form onsubmit="saveClientCard(event, '${escapeHtml(client.id)}'${returnOrderId == null ? '' : `, '${escapeHtml(returnOrderId)}'`})" class="space-y-3">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block font-semibold mb-1">ПІБ</label>
@@ -3659,7 +3683,7 @@
               </div>
               <div>
                 <label class="block font-semibold mb-1">Основний телефон</label>
-                <input id="cc-phone" required type="tel" value="${escapeHtml(formatIntakePhone(client.phone))}" oninput="formatIntakePhoneInput(this)" placeholder="0XX-XXX-XX-XX" class="w-full rounded-xl border border-gray-200 px-3 py-2" />
+                <input id="cc-phone" type="tel" value="${escapeHtml(formatIntakePhone(client.phone))}" oninput="formatIntakePhoneInput(this)" placeholder="0XX-XXX-XX-XX" class="w-full rounded-xl border border-gray-200 px-3 py-2" />
               </div>
             </div>
             <div>
@@ -3698,20 +3722,30 @@
       rememberModalRecord('clients',client);
     }
 
-    function saveClientCard(e, clientId) {
+    function saveClientCard(e, clientId, returnOrderId = null) {
       e.preventDefault();
       if(!checkModalRecord('clients',clientId,['name','phone','additionalPhones','notes']))return;
       const client = (db.clients || []).find(c => String(c.id) === String(clientId));
       if (!client) return;
       const phone = formatIntakePhone(document.getElementById('cc-phone').value.trim());
-      if (!clientPhoneKey(phone)) { showToast('Вкажіть номер телефону','error'); return; }
+      if (phone && !clientPhoneKey(phone)) { showToast('Перевірте номер телефону','error'); return; }
       const additional = readAdditionalPhones('cc',phone); if (additional === null) return;
+      const affected = (db.orders || []).filter(o=>!o.deleted && resolveOrderClient(o)===client);
       client.name = document.getElementById('cc-name').value.trim();
       client.phone = phone;
       client.additionalPhones = additional;
       client.notes = document.getElementById('cc-notes').value.trim();
-      saveDB(false, [['clients', clientId]]);
-      openClientCardModal(clientId);
+      invalidateClientContacts();
+      const scopes=[['clients',clientId]];
+      for (const order of affected) {
+        const contact=orderClientContact({...order,clientId});
+        if (String(order.clientId || '')!==String(clientId) || order.clientName!==contact.name || order.clientPhone!==contact.phone) {
+          order.clientId=clientId; order.clientName=contact.name; order.clientPhone=contact.phone;
+          scopes.push(['orders',order.id]);
+        }
+      }
+      saveDB(false, scopes);
+      if (returnOrderId != null) openOrderModal(returnOrderId); else openClientCardModal(clientId);
       renderWorkspace();
       showToast('Дані клієнта збережено');
     }
@@ -3729,8 +3763,8 @@
               <input id="ac-name" required class="w-full rounded-xl border border-gray-200 px-3 py-2" />
             </div>
             <div>
-              <label class="block font-semibold mb-1">Основний телефон *</label>
-              <input id="ac-phone" required type="tel" placeholder="0XX-XXX-XX-XX" oninput="formatIntakePhoneInput(this)" class="w-full rounded-xl border border-gray-200 px-3 py-2" />
+              <label class="block font-semibold mb-1">Основний телефон (необов’язково)</label>
+              <input id="ac-phone" type="tel" placeholder="0XX-XXX-XX-XX" oninput="formatIntakePhoneInput(this)" class="w-full rounded-xl border border-gray-200 px-3 py-2" />
             </div>
             <div>
               ${additionalPhonesEditor('ac')}
@@ -3751,7 +3785,7 @@
     function submitAddClient(e) {
       e.preventDefault();
       const phone = formatIntakePhone(document.getElementById('ac-phone').value.trim());
-      if (!clientPhoneKey(phone)) { showToast('Вкажіть номер телефону','error'); return; }
+      if (phone && !clientPhoneKey(phone)) { showToast('Перевірте номер телефону','error'); return; }
       const additional = readAdditionalPhones('ac',phone); if (additional === null) return;
       db.clients.unshift({
         id: crmUniqueId('cli'),
@@ -3766,6 +3800,38 @@
       showToast('Клієнта додано');
     }
 
+
+    function openOrderClientEditor(orderId) {
+      const order=(db.orders||[]).find(o=>String(o.id)===String(orderId)); if(!order)return;
+      const client=resolveOrderClient(order);
+      if(client) return openClientCardModal(client.id,orderId);
+      openModal(`<div class="p-5 space-y-3 text-xs"><h3 class="font-bold text-base">Клієнт ремонту #${escapeHtml(getOrderDisplayNumber(order.id))}</h3><p>Однозначного зв’язку з карткою клієнта немає. Виберіть існуючого клієнта або створіть окрему картку.</p><form onsubmit="saveUnlinkedOrderClient(event,'${escapeHtml(order.id)}')" class="space-y-3"><label class="block">Знайти існуючого клієнта<input id="oc-query" oninput="renderOrderClientChoices(this.value)" class="w-full border rounded-lg p-2" placeholder="ПІБ або телефон"></label><div id="oc-choices" class="max-h-40 overflow-y-auto"></div><input id="oc-selected" type="hidden"><label class="block">ПІБ<input required id="oc-name" value="${escapeHtml(order.clientName)}" oninput="document.getElementById('oc-selected').value=''" class="w-full border rounded-lg p-2"></label><label class="block">Телефон (необов’язково)<input type="tel" id="oc-phone" value="${escapeHtml(formatIntakePhone(order.clientPhone))}" oninput="formatIntakePhoneInput(this);document.getElementById('oc-selected').value=''" class="w-full border rounded-lg p-2"></label><div class="flex justify-end gap-2"><button type="button" onclick="openOrderModal('${escapeHtml(order.id)}')" class="border rounded-lg p-2">Назад</button><button type="submit" class="bg-[#1c6457] text-white rounded-lg p-2">Зберегти зв’язок</button></div></form></div>`,'max-w-md');
+      rememberModalRecord('orders',order);
+    }
+    function renderOrderClientChoices(q) {
+      const box=document.getElementById('oc-choices'); if(!box)return;
+      box.innerHTML=String(q).trim().length<2?'':(db.clients||[]).filter(c=>clientMatchesSearch(c,q)).slice(0,8).map(c=>`<button type="button" onclick="selectOrderClientChoice('${escapeHtml(c.id)}')" class="block w-full text-left p-2 border-b">${escapeHtml(c.name)} · ${escapeHtml(clientPhoneDisplay(c))}</button>`).join('');
+    }
+    function selectOrderClientChoice(id) {
+      const c=(db.clients||[]).find(c=>String(c.id)===String(id)); if(!c)return;
+      document.getElementById('oc-selected').value=c.id;
+      document.getElementById('oc-name').value=c.name;
+      document.getElementById('oc-phone').value=formatIntakePhone(c.phone||getClientPhones(c)[0]||'');
+      document.getElementById('oc-choices').innerHTML='';
+    }
+    function saveUnlinkedOrderClient(e,orderId) {
+      e.preventDefault(); if(!checkModalRecord('orders',orderId,['clientId','clientName','clientPhone']))return;
+      const order=(db.orders||[]).find(o=>String(o.id)===String(orderId)); if(!order)return;
+      const id=document.getElementById('oc-selected').value;
+      const name=document.getElementById('oc-name').value.trim(), phone=formatIntakePhone(document.getElementById('oc-phone').value.trim());
+      if(!name || (phone&&!clientPhoneKey(phone))) {showToast('Перевірте дані клієнта','error');return;}
+      let c=id?(db.clients||[]).find(c=>String(c.id)===String(id)):null;
+      if(id&&!c){showToast('Клієнта не знайдено','error');return;}
+      const scopes=[];
+      if(!c){if(!confirm('Створити окрему картку клієнта для цього ремонту?'))return;c={id:crmUniqueId('cli'),name,phone,additionalPhones:[],notes:'',createdAt:getTodayPrefix()};db.clients.unshift(c);scopes.push(['clients',c.id]);}
+      order.clientId=c.id; order.clientName=c.name;order.clientPhone=c.phone||getClientPhones(c)[0]||'';
+      scopes.push(['orders',order.id]);saveDB(false,scopes);renderWorkspace();openOrderModal(order.id);
+    }
     // =========================================================================
     // 14. WAREHOUSE VIEW
     // =========================================================================
@@ -4373,9 +4439,6 @@
                   ⬆ Імпорт БД (.json)
                   <input type="file" accept=".json" onchange="importDbJson(event)" class="hidden" />
                 </label>
-                <button type="button" onclick="convertAllEstimatedToFinalWorks()" class="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-900 font-semibold">
-                  ⇄ Орієнт. суми → у підсумок
-                </button>
                 <button type="button" onclick="resetFullDatabase()" class="ml-auto text-red-600 hover:underline font-semibold">Повне скидання БД</button>
               </div>
             </div>
@@ -4778,6 +4841,18 @@
         "  if (fs.existsSync(hotUi) && fs.readFileSync(hotUi, 'utf8').includes('const SQLITE_STORAGE_API = 1;')) mainWindow.loadFile(hotUi);",
         "  else mainWindow.loadFile(path.join(__dirname, 'index.html'));",
         "",
+        "  mainWindow.webContents.on('context-menu', (_event, params) => {",
+        "    const flags = params.editFlags || {};",
+        "    const secret = params.inputFieldType === 'password';",
+        "    if (!params.isEditable && !params.selectionText) return;",
+        "    const items = params.isEditable ? [",
+        "      { label: 'Вирізати', role: 'cut', enabled: !secret && !!flags.canCut },",
+        "      { label: 'Копіювати', role: 'copy', enabled: !secret && !!flags.canCopy },",
+        "      { label: 'Вставити', role: 'paste', enabled: !!flags.canPaste },",
+        "      { type: 'separator' }, { label: 'Виділити все', role: 'selectAll', enabled: !!flags.canSelectAll }",
+        "    ] : [{label:'Копіювати',role:'copy',enabled:!secret && !!flags.canCopy}];",
+        "    Menu.buildFromTemplate(items).popup({window: mainWindow});",
+        "  });",
         "  mainWindow.webContents.on('did-start-loading', () => { rendererFlushReady = false; });",
         "  mainWindow.on('close', (e) => {",
         "    if (!isQuitting && tray) {",
@@ -4910,6 +4985,7 @@
         "  isElectron: true,",
         "  loadDB: () => ipcRenderer.invoke('load-db'),",
         "  sqliteStorage: true,",
+        "  nativeTextMenu: true,",
         "  saveDB: (dbObj, snap, journal) => ipcRenderer.invoke('save-db', dbObj, snap, journal),",
         "  getSyncJournal: (key) => ipcRenderer.invoke('sql-journal-get', key),",
         "  putSyncJournal: (key,journal) => ipcRenderer.invoke('sql-journal-put', key,journal),",
@@ -5487,7 +5563,8 @@
       },
       capture(scopes) {
         const full = scopes === '*';
-        if (full || scopes.some(([col]) => col === 'orders')) invalidateOrders();
+        if (full || scopes.some(([col]) => col === 'clients')) invalidateClientContacts();
+        if (full || scopes.some(([col]) => col === 'orders' || col === 'clients')) invalidateOrders();
         const firstSetup = full && db.initialized && !this.baseline.get('meta')?.initialized;
         const list = full ? [...this.collections.map(c => [c]), ['meta'], ['receiptTemplates']] : scopes;
         // Cache invalidation is also needed in local-only mode.
@@ -5564,7 +5641,7 @@
         const meta = raw.meta || raw;
         const mergedMeta = this.overlay('meta',meta) || {};
         if (!mergedMeta.companyName && !mergedMeta.initialized && !this.collections.some(c => Object.keys(this.overlay(c,raw[c]) || {}).length)) return false;
-        this.keys.clear(); invalidateOrders();
+        this.keys.clear(); invalidateClientContacts(); invalidateOrders();
         if (!readDirectorCredential(mergedMeta) && raw.meta && !this.hasPending('meta/directorPasswordHash')) {
           const legacy = readDirectorCredential(raw); if (legacy) mergedMeta.directorPasswordHash = legacy;
         }
@@ -5609,6 +5686,7 @@
           if (oldIndex >= 0) { this.keys.delete(col + '/' + String(rows[oldIndex].id)); rows.splice(oldIndex,1); }
           this.baseline.delete(path);
         }
+        if (col === 'clients') { invalidateClientContacts(); invalidateOrders(); }
         if (col === 'orders') { invalidateOrders(); try { if(typeof RepairNotifications!=='undefined') RepairNotifications.onRecord(next?.id??oldId,next); } catch(e) { console.warn('Notification index:',e); } }
         this.queueRender(col); StorageEngine.save(false);
       },
@@ -5630,6 +5708,12 @@
           if (document.hidden) { this._renderTimer = setTimeout(run, 1000); return; }
           const changes = this._changed; this._changed = new Set();
           const all = changes.has('all');
+          // Update contact labels without destroying an open repair form.
+          if (all || changes.has('clients') || changes.has('orders')) {
+            const summary=document.getElementById('order-client-summary');
+            const order=summary && (db.orders||[]).find(o=>String(o.id)===summary.dataset.orderId);
+            if(order){const c=orderClientContact(order);summary.querySelector('[data-contact-name]').textContent=c.name;summary.querySelector('[data-contact-phone]').textContent=c.phone||'—';}
+          }
           const shell = all || ['meta','branches','employees'].some(k => changes.has(k));
           if (shell) {
             const active = getActiveEmployees();
@@ -5637,7 +5721,7 @@
             if (!isDirector() && ['company','settings'].includes(currentView)) currentView = 'orders';
             refreshShellUI();
           }
-          const relevant = {orders:['orders','branches','employees'],clients:['orders','clients'],warehouse:['parts'],analytics:['orders','employees','branches'],company:['meta','branches','employees'],settings:['meta','receiptTemplates']}[currentView] || [];
+          const relevant = {orders:['orders','branches','employees','clients'],clients:['orders','clients'],warehouse:['parts'],analytics:['orders','employees','branches'],company:['meta','branches','employees'],settings:['meta','receiptTemplates']}[currentView] || [];
           if (all || relevant.some(k => changes.has(k))) {
             const active = document.activeElement;
             if (['settings','company','analytics'].includes(currentView) && active?.closest('#workspace') && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
@@ -5940,6 +6024,39 @@
       ws.appendChild(panel);
     }
 
+    // Renderer-only context menu for text and editable fields (also works in the existing EXE).
+    let crmContextMenu = null;
+    function closeCrmContextMenu() { if(crmContextMenu){crmContextMenu.remove();crmContextMenu=null;} }
+    function openCrmContextMenu(event) {
+      if(window.electronAPI?.nativeTextMenu)return;
+      const field=event.target?.closest?.('input,textarea,[contenteditable="true"]');
+      const editable=!!field && !field.disabled && !field.readOnly && (field.isContentEditable || field.tagName==='TEXTAREA' || ['text','search','tel','email','url','number','password'].includes(field.type));
+      const secret=field?.type==='password';
+      const selected=field && typeof field.selectionStart==='number' ? field.value.slice(field.selectionStart,field.selectionEnd) : String(window.getSelection?.()||'');
+      if(!editable && !selected) return;
+      event.preventDefault(); closeCrmContextMenu();
+      const menu=document.createElement('div');crmContextMenu=menu;menu.setAttribute('role','menu');menu.className='crm-context-menu';
+      const ua=currentLang!=='ru';
+      const add=(label,shortcut,enabled,fn)=>{const b=document.createElement('button');b.type='button';b.disabled=!enabled;b.setAttribute('role','menuitem');const a=document.createElement('span'),k=document.createElement('span');a.textContent=label;k.textContent=shortcut;k.className='crm-context-shortcut';b.append(a,k);b.addEventListener('pointerdown',e=>e.preventDefault());b.addEventListener('click',async()=>{closeCrmContextMenu();if(editable)field.focus();try{await fn();}catch(e){showToast(ua?'Буфер обміну недоступний. Використайте Ctrl+C / Ctrl+V.':'Буфер обмена недоступен. Используйте Ctrl+C / Ctrl+V.','error');}});menu.appendChild(b);};
+      const copy=async()=>{try{if(document.execCommand('copy'))return;}catch(_){} if(!navigator.clipboard?.writeText)throw Error('clipboard');await navigator.clipboard.writeText(selected);};
+      add(ua?'Вирізати':'Вырезать','Ctrl+X',editable&&!!selected&&!secret,()=>{if(!document.execCommand('cut'))throw Error('clipboard');});
+      add(ua?'Копіювати':'Копировать','Ctrl+C',!!selected&&!secret,copy);
+      add(ua?'Вставити':'Вставить','Ctrl+V',editable,async()=>{
+        try{if(document.execCommand('paste'))return;}catch(_){} 
+        if(!navigator.clipboard?.readText)throw Error('clipboard');
+        const value=await navigator.clipboard.readText();
+        if(!field.isConnected)return;field.focus();
+        try{if(document.execCommand('insertText',false,value))return;}catch(_){} 
+        if(typeof field.selectionStart==='number'){field.setRangeText(value,field.selectionStart,field.selectionEnd,'end');field.dispatchEvent(new Event('input',{bubbles:true}));}
+        else throw Error('clipboard');
+      });
+      add(ua?'Виділити все':'Выделить всё','Ctrl+A',true,()=>{if(editable&&typeof field.select==='function')field.select();else document.execCommand('selectAll');});
+      document.body.appendChild(menu);const bounds=menu.getBoundingClientRect(),zoom=bounds.width/(menu.offsetWidth||1)||1;menu.style.left=Math.max(4,Math.min(event.clientX,window.innerWidth-bounds.width-4))/zoom+'px';menu.style.top=Math.max(4,Math.min(event.clientY,window.innerHeight-bounds.height-4))/zoom+'px';
+    }
+    document.addEventListener('contextmenu',openCrmContextMenu);
+    document.addEventListener('pointerdown',event=>{if(crmContextMenu&&!crmContextMenu.contains(event.target))closeCrmContextMenu();},true);
+    document.addEventListener('keydown',event=>{if(event.key==='Escape'&&crmContextMenu){event.preventDefault();event.stopImmediatePropagation();closeCrmContextMenu();}},true);
+    window.addEventListener('blur',closeCrmContextMenu);
     // =========================================================================
     // 21. APPLICATION BOOTSTRAP
     // =========================================================================
